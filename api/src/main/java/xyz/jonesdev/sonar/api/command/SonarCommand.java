@@ -24,6 +24,7 @@ import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
 import xyz.jonesdev.sonar.api.command.subcommand.Subcommand;
 import xyz.jonesdev.sonar.api.update.UpdateChecker;
@@ -42,62 +43,75 @@ public interface SonarCommand {
       return;
     }
 
-    Optional<Subcommand> subcommand = Optional.empty();
+    // Search subcommand if command arguments are present
+    final Subcommand subcommand = args.length > 0 ? findSubcommand(args[0]) : null;
 
-    if (args.length > 0) {
-      // Search subcommand if command arguments are present
-      subcommand = Sonar.get0().getSubcommandRegistry().getSubcommands().stream()
-        .filter(sub -> sub.getInfo().name().equalsIgnoreCase(args[0])
-          || Arrays.stream(sub.getInfo().aliases()).anyMatch(alias -> alias.equalsIgnoreCase(args[0])))
-        .findFirst();
-    }
-
-    subcommand.ifPresentOrElse(command -> {
+    if (subcommand != null) {
       // Check permissions for subcommands
-      if (!command.getInfo().onlyConsole()
-        && !source.getPermissionFunction().test(command.getPermission())) {
+      if (!subcommand.getInfo().onlyConsole()
+        && !source.getPermissionFunction().test(subcommand.getPermission())) {
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.subcommand-no-permission"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),
-          Placeholder.unparsed("permission", command.getPermission())));
+          Placeholder.unparsed("permission", subcommand.getPermission())));
         return;
       }
       // Invoke subcommand
-      command.invoke(source, args);
-    }, () -> {
-      final UpdateChecker.CheckResult checkResult = UpdateChecker.getLastCheckResult();
-      Component version = Component.text(Sonar.get0().getVersion().getFormatted());
-      if (checkResult.getConfigKey() != null) {
-        version = version.append(MiniMessage.miniMessage().deserialize(
-          Sonar.get0().getConfig().getMessagesConfig().getString("commands.main." + checkResult.getConfigKey())));
+      subcommand.invoke(source, args);
+      return;
+    }
+
+    final UpdateChecker.CheckResult checkResult = UpdateChecker.getLastCheckResult();
+    Component version = Component.text(Sonar.get0().getVersion().getFormatted());
+    if (checkResult.getConfigKey() != null) {
+      version = version.append(MiniMessage.miniMessage().deserialize(
+        Sonar.get0().getConfig().getMessagesConfig().getString("commands.main." + checkResult.getConfigKey())));
+    }
+
+    // Print standard help message
+    source.sendMessage(MiniMessage.miniMessage().deserialize(
+      String.join("<newline>",
+        Sonar.get0().getConfig().getMessagesConfig().getStringList("commands.main.header")),
+      Placeholder.component("version", version),
+      Placeholder.unparsed("platform", Sonar.get0().getPlatform().getDisplayName()),
+      Placeholder.unparsed("copyright-year", String.valueOf(Calendar.getInstance().get(Calendar.YEAR)))));
+
+    final Component yes = MiniMessage.miniMessage().deserialize(
+      Sonar.get0().getConfig().getMessagesConfig().getString("commands.main.tick"));
+    final Component no = MiniMessage.miniMessage().deserialize(
+      Sonar.get0().getConfig().getMessagesConfig().getString("commands.main.cross"));
+    // The format is the same for every subcommand, so it is only read once
+    final String format = Sonar.get0().getConfig().getMessagesConfig().getString("commands.main.subcommands");
+
+    for (final Subcommand command : Sonar.get0().getSubcommandRegistry().getSubcommands()) {
+      source.sendMessage(MiniMessage.miniMessage().deserialize(format,
+        TagResolver.resolver("suggest-subcommand",
+          (queue, context) -> Tag.styling(ClickEvent.suggestCommand("/sonar " + command.getInfo().name()))),
+        Placeholder.unparsed("subcommand", command.getInfo().name()),
+        Placeholder.unparsed("description", command.getDescription()),
+        Placeholder.unparsed("permission", command.getPermission()),
+        Placeholder.unparsed("aliases", command.getAliases()),
+        Placeholder.component("only-players", command.getInfo().onlyPlayers() ? yes : no),
+        Placeholder.component("only-console", command.getInfo().onlyConsole() ? yes : no)));
+    }
+  }
+
+  /**
+   * @param name Name or alias typed by the user
+   * @return The matching subcommand or {@code null} if there is none
+   */
+  static @Nullable Subcommand findSubcommand(final @NotNull String name) {
+    for (final Subcommand subcommand : Sonar.get0().getSubcommandRegistry().getSubcommands()) {
+      if (subcommand.getInfo().name().equalsIgnoreCase(name)) {
+        return subcommand;
       }
-
-      // Print standard help message
-      source.sendMessage(MiniMessage.miniMessage().deserialize(
-        String.join("<newline>",
-          Sonar.get0().getConfig().getMessagesConfig().getStringList("commands.main.header")),
-        Placeholder.component("version", version),
-        Placeholder.unparsed("platform", Sonar.get0().getPlatform().getDisplayName()),
-        Placeholder.unparsed("copyright-year", String.valueOf(Calendar.getInstance().get(Calendar.YEAR)))));
-
-      final Component yes = MiniMessage.miniMessage().deserialize(
-        Sonar.get0().getConfig().getMessagesConfig().getString("commands.main.tick"));
-      final Component no = MiniMessage.miniMessage().deserialize(
-        Sonar.get0().getConfig().getMessagesConfig().getString("commands.main.cross"));
-
-      Sonar.get0().getSubcommandRegistry().getSubcommands().forEach(command -> {
-        source.sendMessage(MiniMessage.miniMessage().deserialize(
-          Sonar.get0().getConfig().getMessagesConfig().getString("commands.main.subcommands"),
-          TagResolver.resolver("suggest-subcommand",
-            (queue, context) -> Tag.styling(ClickEvent.suggestCommand("/sonar " + command.getInfo().name()))),
-          Placeholder.unparsed("subcommand", command.getInfo().name()),
-          Placeholder.unparsed("description", command.getDescription()),
-          Placeholder.unparsed("permission", command.getPermission()),
-          Placeholder.unparsed("aliases", command.getAliases()),
-          Placeholder.component("only-players", command.getInfo().onlyPlayers() ? yes : no),
-          Placeholder.component("only-console", command.getInfo().onlyConsole() ? yes : no)));
-      });
-    });
+      for (final String alias : subcommand.getInfo().aliases()) {
+        if (alias.equalsIgnoreCase(name)) {
+          return subcommand;
+        }
+      }
+    }
+    return null;
   }
 
   static void prepareCachedTabSuggestions() {

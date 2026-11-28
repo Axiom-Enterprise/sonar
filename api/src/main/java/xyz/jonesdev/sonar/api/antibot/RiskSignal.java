@@ -37,7 +37,9 @@ public enum RiskSignal {
   // The ping of the player is higher than the configured suspicious ping
   HIGH_PING("high-ping"),
   // The player uses a view distance that is lower than 5 chunks
-  LOW_VIEW_DISTANCE("low-view-distance");
+  LOW_VIEW_DISTANCE("low-view-distance"),
+  // Players from the same subnet failed the verification too often
+  BAD_REPUTATION("bad-reputation");
 
   private final String configKey;
 

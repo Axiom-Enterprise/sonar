@@ -25,7 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Posts attack notifications as plain JSON to any HTTP(S) endpoint
+ * Posts attack and security notifications as plain JSON to any HTTP(S) endpoint
  * (e.g. automation tools, Telegram bridges, incident management).
  * <p>
  * Body layout: {@code {"event": "attack_start", "timestamp": 1730000000, "data": {...}}}
@@ -33,6 +33,7 @@ import java.util.Map;
 public final class GenericWebhook {
   public static final String ATTACK_START = "attack_start";
   public static final String ATTACK_END = "attack_end";
+  public static final String SECURITY = "security";
 
   private static final Gson GSON = new GsonBuilder().create();
 
@@ -48,7 +49,7 @@ public final class GenericWebhook {
   /**
    * Asynchronously posts an event to the configured URL
    *
-   * @param event The name of the event (see {@link #ATTACK_START} and {@link #ATTACK_END})
+   * @param event The name of the event (see {@link #ATTACK_START}, {@link #ATTACK_END} and {@link #SECURITY})
    * @param data  Additional values of the event; serialized as a JSON object
    */
   public void post(final @NotNull String event, final @NotNull Map<String, Object> data) {

@@ -320,6 +320,17 @@ verification:
     - <red>Troppi giocatori della tua rete stanno entrando in questo momento.
     - <gray>Riprova tra qualche secondo.
     - <footer>
+  # Disconnect message that is shown when a player joins from a country that is not allowed
+  country-blocked:
+    - <header>
+    - <red>Al momento non sono ammesse connessioni dalla tua regione.
+    - <footer>
+  # Disconnect message that is shown when too many usernames have been verified from the same IP address
+  name-limit:
+    - <header>
+    - <red>Troppi account sono entrati dal tuo indirizzo IP.
+    - <gray>Riprova più tardi.
+    - <footer>
   # Disconnect message that is shown when someone joins with an invalid username
   invalid-username:
     - <header>

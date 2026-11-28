@@ -40,6 +40,7 @@ public final class ReloadCommand extends Subcommand {
     final SystemTimer timer = new SystemTimer();
 
     Sonar.get0().reload();
+    audit(source, "reload", false);
 
     source.sendMessage(MiniMessage.miniMessage().deserialize(
       Sonar.get0().getConfig().getMessagesConfig().getString("commands.reload.finish"),

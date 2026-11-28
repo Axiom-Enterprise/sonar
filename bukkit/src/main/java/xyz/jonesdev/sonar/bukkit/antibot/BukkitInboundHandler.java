@@ -112,7 +112,7 @@ final class BukkitInboundHandler extends InboundHandlerAdapter {
         switch (handshake.getIntent()) {
           case STATUS:
             // Apply the server list rate limit and remember the server ping, then remove the handler
-            if (!handleStatusHandshake(ctx.channel().remoteAddress())) {
+            if (!handleStatusHandshake(ctx.channel().remoteAddress(), handshake.getHostname())) {
               byteBuf.release();
               ctx.close();
               return;

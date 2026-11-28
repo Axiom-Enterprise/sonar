@@ -33,7 +33,6 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.Random;
 
 public final class StandardCaptchaGenerator implements CaptchaGenerator {
@@ -130,9 +129,10 @@ public final class StandardCaptchaGenerator implements CaptchaGenerator {
     final double scalingXY = 5 - Math.min(answer.length, 5) * 0.65;
 
     // Calculate first X and Y positions
-    final double totalWidth = Arrays.stream(glyphs)
-      .mapToDouble(glyph -> glyph.getLogicalBounds().getWidth() * scalingXY - 1)
-      .sum();
+    double totalWidth = 0;
+    for (final GlyphVector glyph : glyphs) {
+      totalWidth += glyph.getLogicalBounds().getWidth() * scalingXY - 1;
+    }
     double beginX = Math.max(Math.min(width / 2D - totalWidth / 2D, totalWidth), 0);
     double beginY = (height + TTFFontProvider.STANDARD_FONT_SIZE / 2D) / 2D + scalingXY;
 

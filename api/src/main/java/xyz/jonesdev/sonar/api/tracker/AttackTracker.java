@@ -20,6 +20,7 @@ package xyz.jonesdev.sonar.api.tracker;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
+import xyz.jonesdev.sonar.api.audit.AuditLog;
 import xyz.jonesdev.sonar.api.config.SonarConfiguration;
 import xyz.jonesdev.sonar.api.database.model.AttackRecord;
 import xyz.jonesdev.sonar.api.event.impl.AttackDetectedEvent;
@@ -32,8 +33,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 
 import static xyz.jonesdev.sonar.api.profiler.SimpleProcessProfiler.*;
 
@@ -88,11 +89,35 @@ public final class AttackTracker {
      * @return The subnets with the most failed verifications, e.g. {@code 1.2.3.0/24 (120), 5.6.7.0/24 (80)}
      */
     public @NotNull String formatTopFailedSubnets(final int limit) {
-      return failedSubnets.entrySet().stream()
-        .sorted((a, b) -> Integer.compare(b.getValue().get(), a.getValue().get()))
-        .limit(limit)
-        .map(entry -> entry.getKey() + " (" + entry.getValue().get() + ")")
-        .collect(Collectors.joining(", "));
+      if (limit <= 0) {
+        return "";
+      }
+      // Selecting the highest counts one by one is cheaper than sorting thousands of subnets
+      final String[] subnets = new String[limit];
+      final int[] counts = new int[limit];
+      int size = 0;
+      for (final Map.Entry<String, AtomicInteger> entry : failedSubnets.entrySet()) {
+        final int count = entry.getValue().get();
+        if (size == limit && count <= counts[size - 1]) {
+          continue;
+        }
+        // Move lower counts down and insert the subnet at its position
+        int index = size < limit ? size++ : size - 1;
+        for (; index > 0 && counts[index - 1] < count; index--) {
+          subnets[index] = subnets[index - 1];
+          counts[index] = counts[index - 1];
+        }
+        subnets[index] = entry.getKey();
+        counts[index] = count;
+      }
+      final StringBuilder builder = new StringBuilder();
+      for (int i = 0; i < size; i++) {
+        if (i > 0) {
+          builder.append(", ");
+        }
+        builder.append(subnets[i]).append(" (").append(counts[i]).append(')');
+      }
+      return builder.toString();
     }
 
     public SystemTimer getDuration() {
@@ -194,6 +219,17 @@ public final class AttackTracker {
       if (processMemoryUsage > currentAttack.peakProcessMemoryUsage) {
         // Update memory consumption peak if necessary
         currentAttack.peakProcessMemoryUsage = processMemoryUsage;
+      }
+      // Very large attacks can automatically lock the server for players that have never been verified
+      final int lockdownThreshold = Sonar.get0().getConfig().getAutoLockdownJoinsPerSecond();
+      if (lockdownThreshold > 0 && joinsPerSecond >= lockdownThreshold
+        && !Sonar.get0().getAntiBot().isLockdownActive()) {
+        final int minutes = Sonar.get0().getConfig().getAutoLockdownDuration();
+        Sonar.get0().getAntiBot().enableLockdown(TimeUnit.MINUTES.toMillis(minutes));
+        Sonar.get0().getLogger().warn("Automatic lockdown enabled for {} minute(s) ({} joins per second).",
+          minutes, joinsPerSecond);
+        AuditLog.record(AuditLog.AUTOMATIC,
+          "lockdown on " + minutes + " (automatic, " + joinsPerSecond + " joins per second)", true);
       }
     } else if (currentAttack != null) {
       if (currentAttack.duration.delay() > Sonar.get0().getConfig().getMinAttackDuration()

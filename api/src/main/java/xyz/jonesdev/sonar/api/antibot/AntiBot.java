@@ -28,7 +28,9 @@ import xyz.jonesdev.sonar.api.antibot.subnet.SubnetRangeSet;
 import xyz.jonesdev.sonar.api.config.SonarConfiguration;
 
 import java.net.InetAddress;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -53,8 +55,18 @@ public final class AntiBot {
   private volatile long lockdownEnd;
   // Datacenter and VPN networks loaded from the configured files and URLs
   private volatile SubnetRangeSet datacenterRanges = SubnetRangeSet.EMPTY;
+  // Networks of the configured countries
+  private volatile SubnetRangeSet countryRanges = SubnetRangeSet.EMPTY;
   // Number of players that are currently being verified per subnet
   private final ConcurrentMap<String, Integer> verifyingSubnets = new ConcurrentHashMap<>(256);
+  // Number of new TCP connections per address inside the current window
+  private Cache<InetAddress, AtomicInteger> connectionCounts;
+  // Lower case usernames that have recently been verified per address
+  private Cache<InetAddress, Set<String>> verifiedNames;
+  // Number of recently failed verifications per subnet
+  private Cache<String, AtomicInteger> failedVerifications;
+  // Score of entries that are blacklisted manually or by a honeypot hostname
+  public static final int MANUAL_BLACKLIST_SCORE = 1337;
 
   /**
    * Builds the blacklist key of an address by grouping it into its configured subnet.
@@ -77,12 +89,34 @@ public final class AntiBot {
    * @return {@code true} if the address is inside one of the configured allowlist ranges
    */
   public boolean isAllowlisted(final @NotNull InetAddress inetAddress) {
-    for (final SubnetRange range : Sonar.get0().getConfig().getAllowlist()) {
-      if (range.contains(inetAddress)) {
-        return true;
-      }
+    // The prepared set answers with a binary search instead of checking every entry
+    return Sonar.get0().getConfig().getAllowlistSet().contains(inetAddress);
+  }
+
+  /**
+   * Counts a new TCP connection and checks if the address exceeded the configured limit.
+   *
+   * @param inetAddress The address that opened the connection
+   * @return {@code true} if the connection is allowed, {@code false} if the address opens too many connections
+   */
+  public boolean attemptConnection(final @NotNull InetAddress inetAddress) {
+    final int maxConnections = Sonar.get0().getConfig().getConnectionLimitMaxConnections();
+    if (maxConnections <= 0 || connectionCounts == null || isAllowlisted(inetAddress)) {
+      return true;
     }
-    return false;
+    // The entry is never rewritten, so it expires a fixed amount of time after the first connection
+    return connectionCounts.get(inetAddress, __ -> new AtomicInteger()).incrementAndGet() <= maxConnections;
+  }
+
+  /**
+   * Blacklists the address (or its subnet) immediately, regardless of the number of failed verifications.
+   *
+   * @param inetAddress The address to blacklist
+   */
+  public void blacklist(final @NotNull InetAddress inetAddress) {
+    final String blacklistKey = getBlacklistKey(inetAddress);
+    blacklist.put(blacklistKey, MANUAL_BLACKLIST_SCORE);
+    Sonar.get0().getBlacklistController().save(blacklistKey, MANUAL_BLACKLIST_SCORE);
   }
 
   /**
@@ -144,11 +178,29 @@ public final class AntiBot {
     if (rawHostname == null) {
       return false;
     }
-    final String hostname = normalizeHostname(rawHostname);
-    for (final String allowed : config.getAllowed()) {
-      if (allowed.startsWith("*.")
-        ? hostname.endsWith(allowed.substring(1)) || hostname.equals(allowed.substring(2))
-        : hostname.equals(allowed)) {
+    return matchesHostname(config.getAllowed(), normalizeHostname(rawHostname));
+  }
+
+  /**
+   * @param rawHostname The hostname from the handshake packet
+   * @return {@code true} if the hostname is one of the configured decoy hostnames that real players never use
+   */
+  public boolean isHoneypotHostname(final @Nullable String rawHostname) {
+    final List<String> honeypot = Sonar.get0().getConfig().getVerification().getHostname().getHoneypot();
+    return !honeypot.isEmpty() && rawHostname != null && matchesHostname(honeypot, normalizeHostname(rawHostname));
+  }
+
+  /**
+   * @param patterns Lower case hostnames; entries starting with "*." match all subdomains
+   * @param hostname The normalized hostname
+   */
+  private static boolean matchesHostname(final @NotNull List<String> patterns, final @NotNull String hostname) {
+    for (final String pattern : patterns) {
+      if (pattern.startsWith("*.")
+        // "*.example.com" matches "play.example.com" and "example.com" without creating substrings
+        ? hostname.endsWith(pattern.substring(1))
+        || (hostname.length() == pattern.length() - 2 && pattern.endsWith(hostname))
+        : hostname.equals(pattern)) {
         return true;
       }
     }
@@ -232,6 +284,75 @@ public final class AntiBot {
   public boolean isDatacenterBlocked(final @NotNull InetAddress inetAddress) {
     return shouldPerform(Sonar.get0().getConfig().getVerification().getDatacenter().getTiming())
       && isDatacenter(inetAddress);
+  }
+
+  /**
+   * @param inetAddress The address of the player
+   * @return {@code true} if the country check is active and the address is not allowed to join.
+   * Nobody is blocked while no network is loaded, so a failed download can never lock out every player
+   */
+  public boolean isCountryBlocked(final @NotNull InetAddress inetAddress) {
+    final SonarConfiguration.Verification.Country config = Sonar.get0().getConfig().getVerification().getCountry();
+    final SubnetRangeSet ranges = countryRanges;
+    return ranges.size() > 0
+      && shouldPerform(config.getTiming())
+      && ranges.contains(inetAddress) != config.isAllowlistMode();
+  }
+
+  /**
+   * @param inetAddress The address of the player
+   * @param username    The username of the new player
+   * @return {@code true} if too many other usernames have recently been verified from this address
+   */
+  public boolean isNameLimitReached(final @NotNull InetAddress inetAddress, final @NotNull String username) {
+    final int maxNames = Sonar.get0().getConfig().getVerification().getNameLimit().getMaxNames();
+    if (maxNames <= 0 || verifiedNames == null) {
+      return false;
+    }
+    final Set<String> names = verifiedNames.getIfPresent(inetAddress);
+    return names != null && names.size() >= maxNames && !names.contains(username.toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * Remembers the username of a player that passed the verification for the name limit
+   * and resets the reputation of their subnet.
+   *
+   * @param inetAddress The address of the verified player
+   * @param username    The username of the verified player
+   */
+  public void handleSuccessfulVerification(final @NotNull InetAddress inetAddress, final @NotNull String username) {
+    if (verifiedNames != null && Sonar.get0().getConfig().getVerification().getNameLimit().getMaxNames() > 0) {
+      // The entry is never rewritten, so it expires a fixed amount of time after the first username
+      verifiedNames.get(inetAddress, __ -> ConcurrentHashMap.newKeySet()).add(username.toLowerCase(Locale.ROOT));
+    }
+    if (failedVerifications != null) {
+      failedVerifications.invalidate(getSubnetKey(inetAddress));
+    }
+  }
+
+  /**
+   * Counts a failed verification for the reputation of the subnet
+   *
+   * @param subnetKey The key of the subnet (see {@link #getSubnetKey(InetAddress)})
+   */
+  public void countFailedVerification(final @NotNull String subnetKey) {
+    if (failedVerifications != null
+      && Sonar.get0().getConfig().getVerification().getReputation().getFailedThreshold() > 0) {
+      failedVerifications.get(subnetKey, __ -> new AtomicInteger()).incrementAndGet();
+    }
+  }
+
+  /**
+   * @param subnetKey The key of the subnet (see {@link #getSubnetKey(InetAddress)})
+   * @return {@code true} if players from this subnet recently failed the verification too often
+   */
+  public boolean hasBadReputation(final @NotNull String subnetKey) {
+    final int threshold = Sonar.get0().getConfig().getVerification().getReputation().getFailedThreshold();
+    if (threshold <= 0 || failedVerifications == null) {
+      return false;
+    }
+    final AtomicInteger failed = failedVerifications.getIfPresent(subnetKey);
+    return failed != null && failed.get() >= threshold;
   }
 
   /**
@@ -427,5 +548,21 @@ public final class AntiBot {
 
   public void setNamePatterns(final Cache<String, AtomicInteger> namePatterns) {
     this.namePatterns = namePatterns;
+  }
+
+  public void setCountryRanges(final @NotNull SubnetRangeSet countryRanges) {
+    this.countryRanges = countryRanges;
+  }
+
+  public void setConnectionCounts(final Cache<InetAddress, AtomicInteger> connectionCounts) {
+    this.connectionCounts = connectionCounts;
+  }
+
+  public void setVerifiedNames(final Cache<InetAddress, Set<String>> verifiedNames) {
+    this.verifiedNames = verifiedNames;
+  }
+
+  public void setFailedVerifications(final Cache<String, AtomicInteger> failedVerifications) {
+    this.failedVerifications = failedVerifications;
   }
 }

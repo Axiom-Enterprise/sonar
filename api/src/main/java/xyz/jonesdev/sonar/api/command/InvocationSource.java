@@ -27,6 +27,8 @@ public final class InvocationSource {
   private final UUID uuid;
   private final Audience audience;
   private final Predicate<String> permissionFunction;
+  // Name of the player or the console, used by the audit log
+  private final String name;
 
   /**
    * @return true if {@link InvocationSource#uuid} is not null
@@ -54,9 +56,19 @@ public final class InvocationSource {
     return this.permissionFunction;
   }
 
+  public String getName() {
+    return this.name;
+  }
+
   public InvocationSource(final UUID uuid, final Audience audience, final Predicate<String> permissionFunction) {
+    this(uuid, audience, permissionFunction, uuid == null ? "console" : uuid.toString());
+  }
+
+  public InvocationSource(final UUID uuid, final Audience audience, final Predicate<String> permissionFunction,
+                          final String name) {
     this.uuid = uuid;
     this.audience = audience;
     this.permissionFunction = permissionFunction;
+    this.name = name;
   }
 }

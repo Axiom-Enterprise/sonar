@@ -26,6 +26,8 @@ import xyz.jonesdev.sonar.common.netty.TailExceptionsHandler;
 import xyz.jonesdev.sonar.common.statistics.GlobalSonarStatistics;
 
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.util.function.Consumer;
 
 public final class InboundHandler extends ChannelInboundHandlerAdapter {
@@ -40,6 +42,15 @@ public final class InboundHandler extends ChannelInboundHandlerAdapter {
     GlobalSonarStatistics.countConnection();
     // Make sure to let the server handle this
     ctx.fireChannelActive();
+    // Close the connection before reading anything if the address opens too many connections
+    final SocketAddress remoteAddress = ctx.channel().remoteAddress();
+    if (remoteAddress instanceof InetSocketAddress) {
+      final InetAddress remoteInetAddress = ((InetSocketAddress) remoteAddress).getAddress();
+      if (remoteInetAddress != null && !Sonar.get0().getAntiBot().attemptConnection(remoteInetAddress)) {
+        ctx.close();
+        return;
+      }
+    }
     // Add the packet handler pipeline
     sonarPipelineInjector.accept(ctx.pipeline());
   }

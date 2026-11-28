@@ -22,6 +22,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
+import xyz.jonesdev.sonar.api.audit.AuditLog;
 import xyz.jonesdev.sonar.api.command.InvocationSource;
 
 import java.util.Objects;
@@ -53,6 +54,19 @@ public abstract class Subcommand {
       return null;
     }
     return raw;
+  }
+
+  /**
+   * Writes a successful change of the protection to the audit log
+   *
+   * @param source The player or console that executed the subcommand
+   * @param action Description of the action, e.g. {@code blacklist add 1.2.3.4}
+   * @param notify Whether the action should also be sent to the webhooks
+   */
+  protected static void audit(final @NotNull InvocationSource source,
+                              final @NotNull String action,
+                              final boolean notify) {
+    AuditLog.record(source.getName(), action, notify);
   }
 
   protected final void incorrectUsage(final @NotNull InvocationSource invocationSource) {

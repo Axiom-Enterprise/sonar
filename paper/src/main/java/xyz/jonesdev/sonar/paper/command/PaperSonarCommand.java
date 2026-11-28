@@ -35,7 +35,8 @@ public final class PaperSonarCommand implements BasicCommand, SonarCommand {
     final InvocationSource invocationSource = new InvocationSource(
       sender instanceof Player ? ((Player) sender).getUniqueId() : null,
       sender,
-      sender::hasPermission
+      sender::hasPermission,
+      sender.getName()
     );
     handle(invocationSource, args);
   }

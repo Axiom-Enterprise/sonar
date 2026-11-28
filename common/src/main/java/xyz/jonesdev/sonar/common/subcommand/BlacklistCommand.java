@@ -22,6 +22,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
+import xyz.jonesdev.sonar.api.antibot.AntiBot;
 import xyz.jonesdev.sonar.api.antibot.subnet.SubnetRange;
 import xyz.jonesdev.sonar.api.command.InvocationSource;
 import xyz.jonesdev.sonar.api.command.subcommand.Subcommand;
@@ -56,8 +57,9 @@ public final class BlacklistCommand extends Subcommand {
           return;
         }
 
-        Sonar.get0().getAntiBot().getBlacklist().put(rawAddress, 1337 /* arbitrarily high number */);
-        Sonar.get0().getBlacklistController().save(rawAddress, 1337);
+        Sonar.get0().getAntiBot().getBlacklist().put(rawAddress, AntiBot.MANUAL_BLACKLIST_SCORE);
+        Sonar.get0().getBlacklistController().save(rawAddress, AntiBot.MANUAL_BLACKLIST_SCORE);
+        audit(source, "blacklist add " + rawAddress, false);
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.blacklist.add"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),
@@ -84,6 +86,7 @@ public final class BlacklistCommand extends Subcommand {
 
         Sonar.get0().getAntiBot().getBlacklist().invalidate(rawAddress);
         Sonar.get0().getBlacklistController().remove(rawAddress);
+        audit(source, "blacklist remove " + rawAddress, false);
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.blacklist.remove"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),
@@ -103,6 +106,7 @@ public final class BlacklistCommand extends Subcommand {
 
         Sonar.get0().getAntiBot().getBlacklist().invalidateAll();
         Sonar.get0().getBlacklistController().clear();
+        audit(source, "blacklist clear (" + blacklistSize + " entries)", true);
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.blacklist.clear"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),

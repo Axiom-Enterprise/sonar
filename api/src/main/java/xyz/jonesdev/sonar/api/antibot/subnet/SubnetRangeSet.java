@@ -54,8 +54,7 @@ public final class SubnetRangeSet {
     final List<long[]> ipv4 = new ArrayList<>();
     final List<long[]> ipv6 = new ArrayList<>();
     for (final SubnetRange range : ranges) {
-      final byte[] network = range.getNetwork();
-      (network.length == 4 ? ipv4 : ipv6).add(toInterval(network, range.getPrefixLength()));
+      (range.isIpv4() ? ipv4 : ipv6).add(toInterval(range.getNetwork(), range.getPrefixLength()));
     }
     return new SubnetRangeSet(merge(ipv4), merge(ipv6));
   }

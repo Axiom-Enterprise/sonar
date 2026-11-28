@@ -72,7 +72,7 @@ final class BungeeInboundHandler extends InboundHandlerAdapter {
             final HandlerBoss handlerBoss = ctx.pipeline().get(HandlerBoss.class);
             final ChannelWrapper channelWrapper = handlerBoss != null ? getChannelWrapper(handlerBoss) : null;
             if (!handleStatusHandshake(channelWrapper != null
-              ? channelWrapper.getRemoteAddress() : ctx.channel().remoteAddress())) {
+              ? channelWrapper.getRemoteAddress() : ctx.channel().remoteAddress(), handshake.getHost())) {
               packetWrapper.trySingleRelease();
               ctx.close();
               return;

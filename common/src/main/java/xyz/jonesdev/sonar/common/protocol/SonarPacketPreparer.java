@@ -143,6 +143,8 @@ public final class SonarPacketPreparer {
   public static SonarPacket lockdown;
   public static SonarPacket datacenterBlocked;
   public static SonarPacket subnetLimitReached;
+  public static SonarPacket countryBlocked;
+  public static SonarPacket nameLimitReached;
   public static SonarPacket[] xpCountdown;
   public static SonarPacket updateTime;
 
@@ -230,6 +232,8 @@ public final class SonarPacketPreparer {
     lockdown = new SonarPacketSnapshot(new DisconnectPacket(Sonar.get0().getConfig().getVerification().getLockdown(), true));
     datacenterBlocked = new SonarPacketSnapshot(new DisconnectPacket(Sonar.get0().getConfig().getVerification().getDatacenterBlocked(), true));
     subnetLimitReached = new SonarPacketSnapshot(new DisconnectPacket(Sonar.get0().getConfig().getVerification().getSubnetLimitReached(), true));
+    countryBlocked = new SonarPacketSnapshot(new DisconnectPacket(Sonar.get0().getConfig().getVerification().getCountryBlocked(), true));
+    nameLimitReached = new SonarPacketSnapshot(new DisconnectPacket(Sonar.get0().getConfig().getVerification().getNameLimitReached(), true));
 
     // Prepare update time packet
     final int timeOfDay = Sonar.get0().getConfig().getVerification().getTimeOfDay();

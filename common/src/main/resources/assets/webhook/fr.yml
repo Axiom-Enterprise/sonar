@@ -80,7 +80,27 @@ webhook:
       red: 255
       green: 165
       blue: 0
+  # Embed Discord webhook message that is sent when someone changes the protection
+  # (lockdown, allowlist changes, clearing the blacklist or the verified players)
+  security-embed:
+    # Should Sonar send a message for these actions?
+    enabled: true
+    # Title of the Discord webhook embed
+    title: ':lock: Security action'
+    # Clickable URL of the title of the Discord webhook embed
+    title-url: ''
+    # Description (content) of the Discord webhook embed
+    description:
+      - 'Executed by: <executor>'
+      - 'Action: <action>'
+      - 'Time: <t:<timestamp>:T>'
+    # RGB colors of the Discord webhook embed
+    color:
+      red: 255
+      green: 0
+      blue: 0
 
+# Security actions (see security-embed) are sent as the event "security" with the executor and the action
 # Attack notifications can also be sent as plain JSON to any HTTP(S) endpoint
 # Body: {"event": "attack_start" | "attack_end", "timestamp": <unix seconds>, "data": {...}}
 generic-webhook:

@@ -28,7 +28,8 @@ import xyz.jonesdev.sonar.api.command.subcommand.Subcommand;
 import xyz.jonesdev.sonar.api.command.subcommand.SubcommandInfo;
 import xyz.jonesdev.sonar.api.database.model.AttackRecord;
 
-import java.text.SimpleDateFormat;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -37,6 +38,9 @@ import java.util.concurrent.TimeUnit;
 )
 public final class HistoryCommand extends Subcommand {
   private static final int DEFAULT_AMOUNT = 5;
+  // Thread-safe, so a single instance can be shared instead of creating one per command
+  private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    .withZone(ZoneId.systemDefault());
 
   @Override
   protected void execute(final @NotNull InvocationSource source, final String @NotNull [] args) {
@@ -58,11 +62,10 @@ public final class HistoryCommand extends Subcommand {
 
     final List<AttackRecord> shown = records.subList(0, Math.min(amount, records.size()));
     sendMessage(source, "header", Placeholder.unparsed("amount", String.valueOf(shown.size())));
-    final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm");
     for (final AttackRecord record : shown) {
       final long seconds = TimeUnit.MILLISECONDS.toSeconds(record.getDurationMillis());
       sendMessage(source, "entry",
-        Placeholder.unparsed("date", dateFormat.format(record.getStart())),
+        Placeholder.unparsed("date", DATE_FORMAT.format(record.getStart().toInstant())),
         Placeholder.unparsed("duration", (seconds / 60) + "m " + (seconds % 60) + "s"),
         Placeholder.unparsed("peak-bps", Sonar.DECIMAL_FORMAT.format(record.getPeakJoinsPerSecond())),
         Placeholder.unparsed("peak-cps", Sonar.DECIMAL_FORMAT.format(record.getPeakConnectionsPerSecond())),

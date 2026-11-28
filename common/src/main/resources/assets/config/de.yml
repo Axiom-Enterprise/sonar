@@ -38,11 +38,34 @@ general:
     # (This value represents the time in milliseconds: 1 second = 1000 milliseconds)
     window: 10000
 
+  # Limits how many TCP connections a single IP address can open (before any packet is read)
+  # Addresses exceeding the limit are disconnected immediately
+  # Keep this disabled if players connect through a reverse proxy (e.g. TCPShield or HAProxy),
+  # since all connections would come from the address of the reverse proxy
+  connection-limit:
+    # Maximum number of new connections per IP address within the window (0 = disabled)
+    max-connections: 0
+    # Length of the window
+    # (This value represents the time in milliseconds: 1 second = 1000 milliseconds)
+    window: 1000
+
 # '/sonar lockdown' temporarily disconnects every player that has never been verified
 # Verified and allowlisted players can still join while the lockdown is active
 lockdown:
   # Duration (in minutes) of '/sonar lockdown on' if no duration is given
   default-duration: 30
+  # Automatically starts a lockdown if an attack gets too large
+  automatic:
+    # Number of joins per second during an attack that starts the lockdown (0 = disabled)
+    joins-per-second: 0
+    # Duration (in minutes) of the automatic lockdown
+    duration: 5
+
+# Sonar writes every command that changes the blacklist, the verified players, the allowlist,
+# the lockdown or the configuration to the file 'audit.log' in Sonar's plugin folder
+audit-log:
+  # Should Sonar keep the audit log?
+  enabled: true
 
 # Sonar keeps a summary of the last attacks, which can be viewed using '/sonar history'
 # The history is stored in the database if one is configured
@@ -98,6 +121,8 @@ database:
   port: 3306
   # Name der SQL Datenbank
   name: sonar
+  # The host, name, username and password can also be read from environment variables,
+  # so they do not have to be stored in this file. Example: password: '${SONAR_DB_PASSWORD}'
   # Username für die Authentifizierung mit der SQL Datenbank
   username: ''
   # Password für die Authentifizierung mit der SQL Datenbank
@@ -109,6 +134,8 @@ database:
   persist-blacklist: true
   # Seconds between two reads of the verified players and blacklist entries of other proxies
   # Only enable this if multiple proxies share the same database (0 = disabled)
+  # Removed entries ('/sonar verified remove', '/sonar blacklist remove' and 'clear') are synchronized too
+  # All proxies have to use the same 'secret.key' file from Sonar's plugin folder
   sync-interval: 0
 
 # Jede neue Login-Anfrage wird in eine Warteschlange eingereiht, um Spam-Beitrittsangriffe zu vermeiden
@@ -200,6 +227,14 @@ verification:
       # Example: ['play.my-server.com', '*.my-server.com']
       # The check is skipped if this list is empty
       allowed: []
+      # Should Sonar close server list requests (pings) that use another hostname without answering?
+      # This hides the server from scanners that ping raw IP addresses (requires 'enabled: true')
+      hide-server-list: false
+      # Decoy hostnames that real players never use (e.g. a subdomain that is not published anywhere)
+      # Every IP address that pings or joins using one of them is blacklisted immediately
+      # This works even if the hostname check is disabled
+      # Example: ['login.my-server.com']
+      honeypot: []
 
     # Blocks usernames that follow the same pattern (e.g. Bot_123, Bot_456) during an attack
     # Digits are ignored and letters are compared in lower case, so numbered bot names share a pattern
@@ -241,7 +276,7 @@ verification:
       # Files inside Sonar's plugin folder
       # Example: ['datacenter.txt']
       files: []
-      # Lists that Sonar downloads in the background
+      # Lists that Sonar downloads in the background (HTTPS only)
       # Example: ['https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt']
       urls: []
       # How often Sonar downloads the lists again (in hours)
@@ -268,6 +303,43 @@ verification:
       # Players with a higher ping count as suspicious for the risk score (0 = disabled)
       suspicious-ping: 800
 
+    # Blocks or allows players by the country of their IP address
+    # Each list contains one IP address or CIDR range per line (e.g. from https://www.ipdeny.com/ipblocks/)
+    country:
+      # When should Sonar check the country of new players?
+      # Possible types: ALWAYS, DURING_ATTACK, NEVER
+      timing: NEVER
+      # Possible types: BLOCKLIST, ALLOWLIST
+      # - BLOCKLIST: Players from the listed networks cannot join
+      # - ALLOWLIST: Only players from the listed networks can join
+      # Nobody is blocked as long as no network could be loaded
+      mode: BLOCKLIST
+      # Files inside Sonar's plugin folder
+      # Example: ['cn.zone']
+      files: []
+      # Lists that Sonar downloads in the background (HTTPS only)
+      # Example: ['https://www.ipdeny.com/ipblocks/data/aggregated/cn-aggregated.zone']
+      urls: []
+      # How often Sonar downloads the lists again (in hours)
+      refresh-interval: 24
+
+    # Limits how many different usernames can be verified from the same IP address
+    # The usernames are kept in memory and are forgotten when the server restarts
+    name-limit:
+      # Maximum number of different usernames per IP address within the window (0 = disabled)
+      max-names: 0
+      # Length of the window (in minutes)
+      window: 1440
+
+    # Remembers how often players of the same subnet (see subnet-limit) failed the verification
+    # Subnets with a bad reputation count as suspicious for the risk score
+    # A successful verification resets the reputation of the subnet
+    reputation:
+      # Number of failed verifications from which a subnet has a bad reputation (0 = disabled)
+      failed-threshold: 3
+      # How long failed verifications are remembered (in minutes)
+      window: 1440
+
     # Regex zur Validierung von Benutzernamen während der Überprüfung
     valid-name-regex: ^[a-zA-Z0-9_]+$
 
@@ -291,6 +363,8 @@ verification:
       high-ping: 1
       # The player uses a view distance lower than 5 chunks
       low-view-distance: 3
+      # Players from the same subnet failed the verification too often (see reputation)
+      bad-reputation: 2
 
   # Wenn aktiviert, wird der Player zurück zum Ursprungsserver gesendet,
   # falls dieser die der Bot-Verifizierung erfolgreich besteht.

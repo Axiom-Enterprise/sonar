@@ -28,7 +28,6 @@ import xyz.jonesdev.sonar.api.command.subcommand.Subcommand;
 import xyz.jonesdev.sonar.api.command.subcommand.SubcommandInfo;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 @SubcommandInfo(
   name = "allowlist",
@@ -54,6 +53,7 @@ public final class AllowlistCommand extends Subcommand {
           sendMessage(source, "duplicate");
           return;
         }
+        audit(source, "allowlist add " + range, true);
         sendMessage(source, "add", Placeholder.unparsed("entry", range.toString()));
         break;
       }
@@ -72,6 +72,7 @@ public final class AllowlistCommand extends Subcommand {
           sendMessage(source, "not-found");
           return;
         }
+        audit(source, "allowlist remove " + range, true);
         sendMessage(source, "remove", Placeholder.unparsed("entry", range.toString()));
         break;
       }
@@ -82,12 +83,16 @@ public final class AllowlistCommand extends Subcommand {
           sendMessage(source, "empty");
           return;
         }
-        final String entries = allowlist.stream()
-          .map(SubnetRange::toString)
-          .collect(Collectors.joining(", "));
+        final StringBuilder entries = new StringBuilder();
+        for (final SubnetRange entry : allowlist) {
+          if (entries.length() > 0) {
+            entries.append(", ");
+          }
+          entries.append(entry);
+        }
         sendMessage(source, "list",
           Placeholder.unparsed("amount", Sonar.DECIMAL_FORMAT.format(allowlist.size())),
-          Placeholder.unparsed("entries", entries));
+          Placeholder.unparsed("entries", entries.toString()));
         break;
       }
 

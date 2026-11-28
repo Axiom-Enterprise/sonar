@@ -57,6 +57,13 @@ public final class SubnetRange {
   }
 
   /**
+   * @return {@code true} if this is an IPv4 network, {@code false} if it is an IPv6 network
+   */
+  public boolean isIpv4() {
+    return network.length == 4;
+  }
+
+  /**
    * Parses a single address ({@code 1.2.3.4}) or a CIDR range ({@code 1.2.3.0/24}, {@code 2001:db8::/32}).
    * A single address is treated as a range containing only that address.
    *
@@ -115,13 +122,16 @@ public final class SubnetRange {
     if (address.length != network.length) {
       return false;
     }
-    final byte[] masked = applyMask(address, prefixLength);
-    for (int i = 0; i < masked.length; i++) {
-      if (masked[i] != network[i]) {
+    // Compare the full bytes of the prefix first, then the remaining bits; no array has to be copied
+    final int fullBytes = prefixLength >> 3;
+    for (int i = 0; i < fullBytes; i++) {
+      if (address[i] != network[i]) {
         return false;
       }
     }
-    return true;
+    final int remainingBits = prefixLength & 7;
+    return remainingBits == 0
+      || ((address[fullBytes] ^ network[fullBytes]) & (0xFF << (8 - remainingBits)) & 0xFF) == 0;
   }
 
   /**

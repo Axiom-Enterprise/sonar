@@ -55,6 +55,7 @@ public final class LockdownCommand extends Subcommand {
 
         Sonar.get0().getAntiBot().enableLockdown(TimeUnit.MINUTES.toMillis(minutes));
         Sonar.get0().getLogger().warn("Lockdown enabled for {} minute(s).", minutes);
+        audit(source, "lockdown on " + minutes, true);
         sendMessage(source, "enabled", Placeholder.unparsed("minutes", String.valueOf(minutes)));
         break;
       }
@@ -62,6 +63,7 @@ public final class LockdownCommand extends Subcommand {
       case "off": {
         Sonar.get0().getAntiBot().disableLockdown();
         Sonar.get0().getLogger().info("Lockdown disabled.");
+        audit(source, "lockdown off", true);
         sendMessage(source, "disabled");
         break;
       }

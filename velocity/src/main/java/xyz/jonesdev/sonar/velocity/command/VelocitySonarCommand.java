@@ -34,7 +34,8 @@ public final class VelocitySonarCommand implements SimpleCommand, SonarCommand {
     final InvocationSource invocationSource = new InvocationSource(
       invocation.source() instanceof Player ? ((Player) invocation.source()).getUniqueId() : null,
       invocation.source(),
-      invocation.source()::hasPermission);
+      invocation.source()::hasPermission,
+      invocation.source() instanceof Player ? ((Player) invocation.source()).getUsername() : "console");
     // Pass the invocation source and command arguments to our command handler
     handle(invocationSource, invocation.arguments());
   }

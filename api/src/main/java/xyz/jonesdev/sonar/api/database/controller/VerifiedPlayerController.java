@@ -22,7 +22,7 @@ import com.j256.ormlite.dao.Dao;
 import com.j256.ormlite.dao.DaoManager;
 import com.j256.ormlite.jdbc.JdbcConnectionSource;
 import com.j256.ormlite.jdbc.JdbcPooledConnectionSource;
-import com.j256.ormlite.stmt.QueryBuilder;
+import com.j256.ormlite.stmt.DeleteBuilder;
 import com.j256.ormlite.support.ConnectionSource;
 import com.j256.ormlite.table.TableUtils;
 import org.jetbrains.annotations.NotNull;
@@ -30,6 +30,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Range;
 import xyz.jonesdev.sonar.api.Sonar;
 import xyz.jonesdev.sonar.api.config.SonarConfiguration;
+import xyz.jonesdev.sonar.api.database.model.Removal;
 import xyz.jonesdev.sonar.api.database.model.VerifiedPlayer;
 import xyz.jonesdev.sonar.api.fingerprint.FingerprintingUtil;
 
@@ -50,7 +51,7 @@ public final class VerifiedPlayerController {
   private final Set<String> cache = Collections.synchronizedSet(new HashSet<>());
   private @Nullable ConnectionSource connectionSource;
   private Dao<VerifiedPlayer, Integer> dao;
-  private QueryBuilder<VerifiedPlayer, Integer> queryBuilder;
+  private RemovalLog removals;
   private final @NotNull SonarConfiguration.Database.Type cachedDatabaseType;
   private final ScheduledExecutorService updateService = Executors.newSingleThreadScheduledExecutor();
   private int maximumAge;
@@ -88,15 +89,20 @@ public final class VerifiedPlayerController {
         jdbcURL = String.format(cachedDatabaseType.getConnectionString(), file.getAbsolutePath());
       } else {
         // Normal JDBC URL layout for MySQL/MariaDB/...
+        // Credentials can be placeholders for environment variables, e.g. '${SONAR_DB_PASSWORD}'
         jdbcURL = String.format(cachedDatabaseType.getConnectionString(),
-          Sonar.get0().getConfig().getGeneralConfig().getString("database.host"),
+          SonarConfiguration.resolveEnvironment(
+            Sonar.get0().getConfig().getGeneralConfig().getString("database.host")),
           Sonar.get0().getConfig().getGeneralConfig().getInt("database.port"),
-          Sonar.get0().getConfig().getGeneralConfig().getString("database.name"),
+          SonarConfiguration.resolveEnvironment(
+            Sonar.get0().getConfig().getGeneralConfig().getString("database.name")),
           "?autoReconnect=true");
       }
 
-      final String user = Sonar.get0().getConfig().getGeneralConfig().getString("database.username");
-      final String pass = Sonar.get0().getConfig().getGeneralConfig().getString("database.password");
+      final String user = SonarConfiguration.resolveEnvironment(
+        Sonar.get0().getConfig().getGeneralConfig().getString("database.username"));
+      final String pass = SonarConfiguration.resolveEnvironment(
+        Sonar.get0().getConfig().getGeneralConfig().getString("database.password"));
       connectionSource = cachedDatabaseType == SonarConfiguration.Database.Type.H2
         ? new JdbcConnectionSource(jdbcURL, user, pass, cachedDatabaseType.getDatabaseType())
         : new JdbcPooledConnectionSource(jdbcURL, user, pass, cachedDatabaseType.getDatabaseType());
@@ -112,7 +118,7 @@ public final class VerifiedPlayerController {
       }
 
       dao = DaoManager.createDao(connectionSource, VerifiedPlayer.class);
-      queryBuilder = dao.queryBuilder();
+      removals = new RemovalLog(connectionSource, RemovalLog.VERIFIED);
       maximumAge = database.getMaximumAge();
 
       // Make sure to run the clean task and the caching task in the same thread
@@ -124,7 +130,9 @@ public final class VerifiedPlayerController {
             // Make sure to clear all outdated entries first
             clearOld(maximumAge, false);
             // Add all entries from the database to the cache
-            dao.queryForAll().forEach(verifiedPlayer -> cache.add(verifiedPlayer.getFingerprint()));
+            for (final VerifiedPlayer verifiedPlayer : dao.queryForAll()) {
+              cache.add(verifiedPlayer.getFingerprint());
+            }
           } catch (SQLException exception) {
             exception.printStackTrace(System.err);
           }
@@ -161,8 +169,8 @@ public final class VerifiedPlayerController {
   }
 
   /**
-   * Adds all players that have been verified since the last synchronization to the local cache.
-   * Players removed by other proxies stay in the cache until the next restart or reload.
+   * Adds all players that have been verified since the last synchronization to the local cache
+   * and removes the players that have been removed by other proxies.
    */
   private void sync() {
     if (connectionSource == null) {
@@ -170,6 +178,14 @@ public final class VerifiedPlayerController {
     }
     try {
       final long now = System.currentTimeMillis();
+      // Removals are applied first, so players that were verified again afterwards are added back below
+      for (final String fingerprint : removals.poll()) {
+        if (Removal.ALL.equals(fingerprint)) {
+          cache.clear();
+        } else {
+          cache.remove(fingerprint);
+        }
+      }
       final List<VerifiedPlayer> players = dao.queryBuilder().where()
         .ge("timestamp", new Timestamp(lastSync - SYNC_OVERLAP))
         .query();
@@ -189,25 +205,26 @@ public final class VerifiedPlayerController {
                        final boolean removeExisting) throws SQLException {
     final long timestamp = Instant.now().minus(maximumAge, ChronoUnit.DAYS).getEpochSecond() * 1000L;
 
-    final List<VerifiedPlayer> oldEntries = queryBuilder.where()
-      .lt("timestamp", new Timestamp(timestamp))
-      .query();
+    final Timestamp oldest = new Timestamp(timestamp);
 
-    if (oldEntries != null && !oldEntries.isEmpty()) {
-      for (final VerifiedPlayer player : oldEntries) {
-        dao.delete(player);
-        if (removeExisting) {
-          cache.remove(player.getFingerprint());
-        }
+    if (removeExisting) {
+      for (final VerifiedPlayer player : dao.queryBuilder().where().lt("timestamp", oldest).query()) {
+        cache.remove(player.getFingerprint());
       }
-      Sonar.get0().getLogger().info("Removed {} database entries older than {} days.",
-        oldEntries.size(), maximumAge);
+    }
+
+    // Delete all old entries with a single statement instead of one statement per entry
+    final DeleteBuilder<VerifiedPlayer, Integer> deleteBuilder = dao.deleteBuilder();
+    deleteBuilder.where().lt("timestamp", oldest);
+    final int removed = deleteBuilder.delete();
+    if (removed > 0) {
+      Sonar.get0().getLogger().info("Removed {} database entries older than {} days.", removed, maximumAge);
     }
   }
 
   /**
    * First, remove the player from the local cache and then,
-   * secondly, asynchronously add the player to the database.
+   * secondly, asynchronously remove the player from the database.
    *
    * @param fingerprint Fingerprint of the verified player
    */
@@ -222,15 +239,11 @@ public final class VerifiedPlayerController {
     updateService.execute(() -> {
       if (connectionSource != null) {
         try {
-          final List<VerifiedPlayer> verifiedPlayer = queryBuilder.where()
-            .eq("fingerprint", fingerprint)
-            .query();
-
-          if (verifiedPlayer != null) {
-            for (final VerifiedPlayer player : verifiedPlayer) {
-              dao.delete(player);
-            }
-          }
+          final DeleteBuilder<VerifiedPlayer, Integer> deleteBuilder = dao.deleteBuilder();
+          deleteBuilder.where().eq("fingerprint", fingerprint);
+          deleteBuilder.delete();
+          // Let the other proxies know after the entry is gone
+          removals.record(fingerprint);
         } catch (SQLException exception) {
           exception.printStackTrace(System.err);
         }
@@ -271,20 +284,26 @@ public final class VerifiedPlayerController {
 
   /**
    * Clear the local cache, and, if the database type is set,
-   * remove the table from the database.
+   * asynchronously remove all entries from the database.
    */
   public void clearAll() {
     cache.clear();
 
-    // Delete the entire table from the database, if necessary
-    if (connectionSource != null
-      && cachedDatabaseType != SonarConfiguration.Database.Type.NONE) {
-      try {
-        dao.deleteBuilder().delete();
-      } catch (SQLException exception) {
-        exception.printStackTrace(System.err);
-      }
+    // Don't try to clear the table if the database type is NONE
+    if (cachedDatabaseType == SonarConfiguration.Database.Type.NONE) {
+      return;
     }
+
+    updateService.execute(() -> {
+      if (connectionSource != null) {
+        try {
+          dao.deleteBuilder().delete();
+          removals.record(Removal.ALL);
+        } catch (SQLException exception) {
+          exception.printStackTrace(System.err);
+        }
+      }
+    });
   }
 
   public Set<String> getCache() {

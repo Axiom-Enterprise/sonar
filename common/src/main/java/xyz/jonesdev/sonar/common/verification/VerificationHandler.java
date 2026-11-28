@@ -53,6 +53,8 @@ public abstract class VerificationHandler implements SonarPacketListener {
     Sonar.get0().getVerifiedPlayerController().add(new VerifiedPlayer(
       user.getFingerprint(), user.getLoginTimer().getStart()));
 
+    // Remember the username for the name limit and reset the reputation of the subnet
+    Sonar.get0().getAntiBot().handleSuccessfulVerification(user.getInetAddress(), user.getUsername());
     // Call the VerifySuccessEvent for external API usage
     Sonar.get0().getEventManager().publish(new UserVerifySuccessEvent(user));
 
@@ -97,8 +99,8 @@ public abstract class VerificationHandler implements SonarPacketListener {
 
     user.disconnect(Sonar.get0().getConfig().getVerification().getVerificationFailed());
 
-    final boolean shouldLog = Sonar.get0().getAttackTracker().getCurrentAttack() == null
-      || Sonar.get0().getConfig().getVerification().isLogDuringAttack();
+    final AttackTracker.AttackStatistics attack = Sonar.get0().getAttackTracker().getCurrentAttack();
+    final boolean shouldLog = attack == null || Sonar.get0().getConfig().getVerification().isLogDuringAttack();
 
     if (shouldLog) {
       Sonar.get0().getLogger().info(
@@ -112,10 +114,11 @@ public abstract class VerificationHandler implements SonarPacketListener {
     // Call the VerifyFailedEvent for external API usage
     Sonar.get0().getEventManager().publish(new UserVerifyFailedEvent(user, reason));
 
-    // Remember which subnets fail the verification during an attack for the attack history
-    final AttackTracker.AttackStatistics attack = Sonar.get0().getAttackTracker().getCurrentAttack();
+    // Remember which subnets fail the verification for their reputation and the attack history
+    final String subnetKey = Sonar.get0().getAntiBot().getSubnetKey(user.getInetAddress());
+    Sonar.get0().getAntiBot().countFailedVerification(subnetKey);
     if (attack != null) {
-      attack.countFailedSubnet(Sonar.get0().getAntiBot().getSubnetKey(user.getInetAddress()));
+      attack.countFailedSubnet(subnetKey);
     }
 
     // Use a label, so we can easily add more code beneath this method in the future

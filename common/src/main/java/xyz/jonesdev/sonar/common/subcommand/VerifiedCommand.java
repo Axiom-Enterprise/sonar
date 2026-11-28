@@ -57,6 +57,7 @@ public final class VerifiedCommand extends Subcommand {
         }
 
         Sonar.get0().getVerifiedPlayerController().remove(fingerprint);
+        audit(source, "verified remove " + hostAddress + " " + username, false);
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.verified.remove"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),
@@ -86,6 +87,7 @@ public final class VerifiedCommand extends Subcommand {
         }
 
         Sonar.get0().getVerifiedPlayerController().add(new VerifiedPlayer(fingerprint, System.currentTimeMillis()));
+        audit(source, "verified add " + hostAddress + " " + username, false);
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.verified.add"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),
@@ -105,6 +107,7 @@ public final class VerifiedCommand extends Subcommand {
         }
 
         Sonar.get0().getVerifiedPlayerController().clearAll();
+        audit(source, "verified clear (" + verifiedSize + " entries)", true);
         source.sendMessage(MiniMessage.miniMessage().deserialize(
           Sonar.get0().getConfig().getMessagesConfig().getString("commands.verified.clear"),
           Placeholder.component("prefix", Sonar.get0().getConfig().getPrefix()),

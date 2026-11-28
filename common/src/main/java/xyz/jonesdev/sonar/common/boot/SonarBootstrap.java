@@ -31,6 +31,7 @@ import xyz.jonesdev.sonar.api.config.SonarConfiguration;
 import xyz.jonesdev.sonar.api.database.controller.AttackHistoryController;
 import xyz.jonesdev.sonar.api.database.controller.BlacklistController;
 import xyz.jonesdev.sonar.api.database.controller.VerifiedPlayerController;
+import xyz.jonesdev.sonar.api.fingerprint.FingerprintingUtil;
 import xyz.jonesdev.sonar.api.notification.ActionBarNotificationHandler;
 import xyz.jonesdev.sonar.api.notification.ChatNotificationHandler;
 import xyz.jonesdev.sonar.api.statistics.SonarStatistics;
@@ -39,8 +40,8 @@ import xyz.jonesdev.sonar.common.metrics.SonarMetricsServer;
 import xyz.jonesdev.sonar.common.protocol.SonarPacketPreparer;
 import xyz.jonesdev.sonar.common.ratelimit.CaffeineCacheRatelimiter;
 import xyz.jonesdev.sonar.common.ratelimit.NoopCacheRatelimiter;
-import xyz.jonesdev.sonar.common.service.DatacenterListService;
 import xyz.jonesdev.sonar.common.service.ScheduledServiceManager;
+import xyz.jonesdev.sonar.common.service.SubnetListService;
 import xyz.jonesdev.sonar.common.statistics.GlobalSonarStatistics;
 import xyz.jonesdev.sonar.common.subcommand.*;
 import xyz.jonesdev.sonar.common.util.ProtocolUtil;
@@ -63,6 +64,9 @@ public abstract class SonarBootstrap<T> implements Sonar {
   private final SubcommandRegistry subcommandRegistry;
   private final SystemTimer launchTimer = new SystemTimer();
   private final SonarMetricsServer metricsServer = new SonarMetricsServer();
+  // Windows the long-lived caches were created with, so a reload only resets them if the window changed
+  private int nameLimitWindow = -1;
+  private int reputationWindow = -1;
 
   public SonarBootstrap(final @NotNull T plugin,
                         final @NotNull SonarPlatform platform,
@@ -139,6 +143,9 @@ public abstract class SonarBootstrap<T> implements Sonar {
     // Load the configuration
     getConfig().load();
 
+    // Load (or generate) the secret key used for the fingerprints of verified players
+    FingerprintingUtil.loadKey(getConfig().getPluginFolder());
+
     // Warn player if they reloaded and changed the database type
     if (verifiedPlayerController != null
       && verifiedPlayerController.getCachedDatabaseType() != getConfig().getDatabase().getType()) {
@@ -200,6 +207,35 @@ public abstract class SonarBootstrap<T> implements Sonar {
       .maximumSize(100_000L)
       .build());
 
+    // Counters for the TCP connection limit
+    getAntiBot().setConnectionCounts(Caffeine.newBuilder()
+      .expireAfterWrite(Duration.ofMillis(getConfig().getConnectionLimitWindow()))
+      .ticker(Ticker.systemTicker())
+      .maximumSize(250_000L)
+      .build());
+
+    // Usernames that have been verified per address (name limit)
+    final int newNameLimitWindow = getConfig().getVerification().getNameLimit().getWindow();
+    if (nameLimitWindow != newNameLimitWindow) {
+      nameLimitWindow = newNameLimitWindow;
+      getAntiBot().setVerifiedNames(Caffeine.newBuilder()
+        .expireAfterWrite(Duration.ofMinutes(newNameLimitWindow))
+        .ticker(Ticker.systemTicker())
+        .maximumSize(100_000L)
+        .build());
+    }
+
+    // Failed verifications per subnet (reputation)
+    final int newReputationWindow = getConfig().getVerification().getReputation().getWindow();
+    if (reputationWindow != newReputationWindow) {
+      reputationWindow = newReputationWindow;
+      getAntiBot().setFailedVerifications(Caffeine.newBuilder()
+        .expireAfterWrite(Duration.ofMinutes(newReputationWindow))
+        .ticker(Ticker.systemTicker())
+        .maximumSize(250_000L)
+        .build());
+    }
+
     // Stop the blacklist and attack history controllers before their database connection is closed
     if (blacklistController != null) {
       blacklistController.close();
@@ -225,8 +261,8 @@ public abstract class SonarBootstrap<T> implements Sonar {
       getConfig().getAttackHistoryMaxEntries(),
       attackHistoryController == null ? Collections.emptyList() : attackHistoryController.getRecords());
 
-    // Load the datacenter and VPN networks in the background
-    DatacenterListService.apply();
+    // Load the datacenter, VPN and country networks in the background
+    SubnetListService.apply();
 
     // Start, restart or stop the metrics endpoint
     metricsServer.apply(getConfig().getMetrics());
@@ -239,8 +275,8 @@ public abstract class SonarBootstrap<T> implements Sonar {
     ScheduledServiceManager.stop();
     // Stop the metrics endpoint
     metricsServer.stop();
-    // Stop downloading datacenter lists
-    DatacenterListService.stop();
+    // Stop downloading the lists of networks
+    SubnetListService.stop();
     // Stop the blacklist and attack history controllers before closing the database connection
     if (blacklistController != null) {
       blacklistController.close();

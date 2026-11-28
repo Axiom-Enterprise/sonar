@@ -27,6 +27,7 @@ import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
 import xyz.jonesdev.sonar.api.antibot.RiskSignal;
 import xyz.jonesdev.sonar.api.antibot.subnet.SubnetRange;
+import xyz.jonesdev.sonar.api.antibot.subnet.SubnetRangeSet;
 import xyz.jonesdev.sonar.api.command.SonarCommand;
 import xyz.jonesdev.sonar.api.database.ormlite.H2DatabaseTypeAdapter;
 import xyz.jonesdev.sonar.api.database.ormlite.MariaDbDatabaseTypeAdapter;
@@ -44,8 +45,8 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public final class SonarConfiguration {
   private final SimpleYamlConfig generalConfig;
@@ -147,9 +148,16 @@ public final class SonarConfiguration {
     loadAllowlist();
     serverListRateLimitMaxPings = clamp(generalConfig.getInt("general.server-list-rate-limit.max-pings"), 0, 1000);
     serverListRateLimitWindow = clamp(generalConfig.getInt("general.server-list-rate-limit.window"), 1000, 600000);
+    connectionLimitMaxConnections = clamp(generalConfig.getInt("general.connection-limit.max-connections"), 0, 10000);
+    connectionLimitWindow = clamp(generalConfig.getInt("general.connection-limit.window"), 100, 600000);
 
     // Lockdown
     lockdownDefaultDuration = clamp(generalConfig.getInt("lockdown.default-duration"), 1, 10080);
+    autoLockdownJoinsPerSecond = clamp(generalConfig.getInt("lockdown.automatic.joins-per-second"), 0, 1000000);
+    autoLockdownDuration = clamp(generalConfig.getInt("lockdown.automatic.duration"), 1, 10080);
+
+    // Audit log
+    auditLogEnabled = generalConfig.getBoolean("audit-log.enabled");
 
     // Attack history
     attackHistoryMaxEntries = clamp(generalConfig.getInt("attack-history.max-entries"), 0, 10000);
@@ -158,7 +166,12 @@ public final class SonarConfiguration {
     metrics.enabled = generalConfig.getBoolean("metrics.enabled");
     metrics.host = generalConfig.getString("metrics.host");
     metrics.port = clamp(generalConfig.getInt("metrics.port"), 1, 65535);
-    metrics.token = generalConfig.getString("metrics.token");
+    metrics.token = resolveEnvironment(generalConfig.getString("metrics.token"));
+    // Without a token, everyone who can reach the endpoint can read the statistics
+    if (metrics.enabled && metrics.token.isEmpty() && !isLoopback(metrics.host)) {
+      Sonar.get0().getLogger().warn("The metrics endpoint listens on {} without a token.", metrics.host);
+      Sonar.get0().getLogger().warn("Set 'metrics.token' or change 'metrics.host' to 127.0.0.1 to protect it.");
+    }
 
     // Attack tracker
     minPlayersForAttack = clamp(generalConfig.getInt("attack-tracker.min-players-for-attack"), 2, 1024);
@@ -219,11 +232,9 @@ public final class SonarConfiguration {
     verification.serverListPing.maxAge = clamp(generalConfig.getInt("verification.checks.server-list-ping.max-age"), 1000, 3600000);
 
     verification.hostname.enabled = generalConfig.getBoolean("verification.checks.hostname.enabled");
-    verification.hostname.allowed = Collections.unmodifiableList(generalConfig.getStringList("verification.checks.hostname.allowed")
-      .stream()
-      .map(hostname -> hostname.trim().toLowerCase(Locale.ROOT))
-      .filter(hostname -> !hostname.isEmpty())
-      .collect(Collectors.toList()));
+    verification.hostname.allowed = trimmedList("verification.checks.hostname.allowed", true);
+    verification.hostname.hideServerList = generalConfig.getBoolean("verification.checks.hostname.hide-server-list");
+    verification.hostname.honeypot = trimmedList("verification.checks.hostname.honeypot", true);
 
     verification.namePattern.enabled = generalConfig.getBoolean("verification.checks.name-pattern.enabled");
     verification.namePattern.threshold = clamp(generalConfig.getInt("verification.checks.name-pattern.threshold"), 2, 1000);
@@ -237,10 +248,16 @@ public final class SonarConfiguration {
     verification.clientInformation.validLocaleRegex = Pattern.compile(
       generalConfig.getString("verification.checks.client-information.valid-locale-regex"));
 
-    verification.datacenter.timing = Verification.Timing.valueOf(generalConfig.getString("verification.checks.datacenter.timing"));
-    verification.datacenter.files = trimmedList("verification.checks.datacenter.files");
-    verification.datacenter.urls = trimmedList("verification.checks.datacenter.urls");
-    verification.datacenter.refreshInterval = clamp(generalConfig.getInt("verification.checks.datacenter.refresh-interval"), 1, 720);
+    loadSubnetList(verification.datacenter, "verification.checks.datacenter");
+    loadSubnetList(verification.country, "verification.checks.country");
+    verification.country.allowlistMode = "ALLOWLIST".equalsIgnoreCase(
+      generalConfig.getString("verification.checks.country.mode").trim());
+
+    verification.nameLimit.maxNames = clamp(generalConfig.getInt("verification.checks.name-limit.max-names"), 0, 1000);
+    verification.nameLimit.window = clamp(generalConfig.getInt("verification.checks.name-limit.window"), 1, 10080);
+
+    verification.reputation.failedThreshold = clamp(generalConfig.getInt("verification.checks.reputation.failed-threshold"), 0, 1000);
+    verification.reputation.window = clamp(generalConfig.getInt("verification.checks.reputation.window"), 1, 10080);
 
     verification.subnetLimit.timing = Verification.Timing.valueOf(generalConfig.getString("verification.checks.subnet-limit.timing"));
     verification.subnetLimit.maxVerifying = clamp(generalConfig.getInt("verification.checks.subnet-limit.max-verifying"), 0, 1000);
@@ -279,7 +296,7 @@ public final class SonarConfiguration {
     verification.blacklistedProtocols.addAll(generalConfig.getIntList("verification.blacklisted-protocols"));
 
     // Webhooks
-    webhook.url = webhookConfig.getString("webhook.url");
+    webhook.url = resolveEnvironment(webhookConfig.getString("webhook.url"));
     webhook.username = webhookConfig.getString("webhook.username");
     webhook.avatarUrl = webhookConfig.getString("webhook.avatar-url");
     webhook.content = webhookConfig.getString("webhook.content");
@@ -298,8 +315,15 @@ public final class SonarConfiguration {
     webhook.startEmbed.r = webhookConfig.getInt("webhook.attack-start-embed.color.red");
     webhook.startEmbed.g = webhookConfig.getInt("webhook.attack-start-embed.color.green");
     webhook.startEmbed.b = webhookConfig.getInt("webhook.attack-start-embed.color.blue");
+    webhook.securityEmbedEnabled = webhookConfig.getBoolean("webhook.security-embed.enabled");
+    webhook.securityEmbed.title = webhookConfig.getString("webhook.security-embed.title");
+    webhook.securityEmbed.titleUrl = webhookConfig.getString("webhook.security-embed.title-url");
+    webhook.securityEmbed.description = String.join("\n", webhookConfig.getStringList("webhook.security-embed.description"));
+    webhook.securityEmbed.r = webhookConfig.getInt("webhook.security-embed.color.red");
+    webhook.securityEmbed.g = webhookConfig.getInt("webhook.security-embed.color.green");
+    webhook.securityEmbed.b = webhookConfig.getInt("webhook.security-embed.color.blue");
 
-    final String genericWebhookUrl = webhookConfig.getString("generic-webhook.url").trim();
+    final String genericWebhookUrl = resolveEnvironment(webhookConfig.getString("generic-webhook.url")).trim();
     webhook.genericWebhook = genericWebhookUrl.isEmpty() ? null : new GenericWebhook(genericWebhookUrl);
 
     if (!webhook.url.isEmpty()) {
@@ -357,20 +381,65 @@ public final class SonarConfiguration {
     verification.lockdown = deserializeDisconnectMessage("verification.lockdown");
     verification.datacenterBlocked = deserializeDisconnectMessage("verification.datacenter-blocked");
     verification.subnetLimitReached = deserializeDisconnectMessage("verification.subnet-limit");
+    verification.countryBlocked = deserializeDisconnectMessage("verification.country-blocked");
+    verification.nameLimitReached = deserializeDisconnectMessage("verification.name-limit");
 
     verboseAnimation = Collections.unmodifiableList(messagesConfig.getStringList("verbose.animation"));
   }
 
   /**
-   * Parses all allowlist entries; invalid entries are skipped and reported in the console.
+   * @param path      Path of a list inside config.yml
+   * @param lowerCase Whether the entries should be converted to lower case
+   * @return The trimmed entries of the list without empty entries
    */
-  private @NotNull List<String> trimmedList(final @NotNull String path) {
-    return Collections.unmodifiableList(generalConfig.getStringList(path).stream()
-      .map(String::trim)
-      .filter(entry -> !entry.isEmpty())
-      .collect(Collectors.toList()));
+  private @NotNull List<String> trimmedList(final @NotNull String path, final boolean lowerCase) {
+    final List<String> entries = new ArrayList<>();
+    for (final String raw : generalConfig.getStringList(path)) {
+      final String entry = raw.trim();
+      if (!entry.isEmpty()) {
+        entries.add(lowerCase ? entry.toLowerCase(Locale.ROOT) : entry);
+      }
+    }
+    return Collections.unmodifiableList(entries);
   }
 
+  private void loadSubnetList(final Verification.@NotNull SubnetList list, final @NotNull String path) {
+    list.timing = Verification.Timing.valueOf(generalConfig.getString(path + ".timing"));
+    list.files = trimmedList(path + ".files", false);
+    list.urls = trimmedList(path + ".urls", false);
+    list.refreshInterval = clamp(generalConfig.getInt(path + ".refresh-interval"), 1, 720);
+  }
+
+  private static final Pattern ENVIRONMENT_VARIABLE = Pattern.compile("^\\$\\{([A-Za-z_][A-Za-z0-9_]*)}$");
+
+  /**
+   * Allows secrets to be kept out of the configuration files:
+   * a value like {@code ${SONAR_DB_PASSWORD}} is replaced by the environment variable of that name.
+   *
+   * @param value The value from the configuration
+   * @return The value of the environment variable, or the given value if it is not a placeholder
+   */
+  public static @NotNull String resolveEnvironment(final @NotNull String value) {
+    final Matcher matcher = ENVIRONMENT_VARIABLE.matcher(value.trim());
+    if (!matcher.matches()) {
+      return value;
+    }
+    final String resolved = System.getenv(matcher.group(1));
+    if (resolved == null) {
+      Sonar.get0().getLogger().warn("The environment variable {} is not set.", matcher.group(1));
+      return "";
+    }
+    return resolved;
+  }
+
+  private static boolean isLoopback(final @NotNull String host) {
+    final String trimmed = host.trim();
+    return trimmed.startsWith("127.") || trimmed.equals("::1") || trimmed.equalsIgnoreCase("localhost");
+  }
+
+  /**
+   * Parses all allowlist entries; invalid entries are skipped and reported in the console.
+   */
   private void loadAllowlist() {
     final List<SubnetRange> ranges = new ArrayList<>();
     for (final String raw : generalConfig.getStringList("general.allowlist")) {
@@ -386,6 +455,7 @@ public final class SonarConfiguration {
       ranges.add(range);
     }
     allowlist = Collections.unmodifiableList(ranges);
+    allowlistSet = SubnetRangeSet.of(ranges);
     if (!allowlist.isEmpty()) {
       Sonar.get0().getLogger().info("Loaded {} allowlist entries.", allowlist.size());
     }
@@ -481,6 +551,13 @@ public final class SonarConfiguration {
   private boolean logPlayerAddresses;
   private int maxOnlinePerIp;
   private List<SubnetRange> allowlist = Collections.emptyList();
+  // Same networks as the allowlist, prepared for fast lookups on every connection
+  private volatile SubnetRangeSet allowlistSet = SubnetRangeSet.EMPTY;
+  private int connectionLimitMaxConnections;
+  private int connectionLimitWindow;
+  private int autoLockdownJoinsPerSecond;
+  private int autoLockdownDuration;
+  private boolean auditLogEnabled;
   private int minPlayersForAttack;
   private int minAttackDuration;
   private int minAttackThreshold;
@@ -560,6 +637,9 @@ public final class SonarConfiguration {
     private final NamePattern namePattern = new NamePattern();
     private final ClientInformation clientInformation = new ClientInformation();
     private final Datacenter datacenter = new Datacenter();
+    private final Country country = new Country();
+    private final NameLimit nameLimit = new NameLimit();
+    private final Reputation reputation = new Reputation();
     private final SubnetLimit subnetLimit = new SubnetLimit();
     private final Latency latency = new Latency();
     private final RiskScore riskScore = new RiskScore();
@@ -655,6 +735,10 @@ public final class SonarConfiguration {
       private boolean enabled;
       // Lower case hostnames; entries starting with "*." allow all subdomains
       private List<String> allowed = Collections.emptyList();
+      // Close server list requests that use a hostname that is not allowed without answering
+      private boolean hideServerList;
+      // Lower case decoy hostnames; addresses that use them are blacklisted immediately
+      private List<String> honeypot = Collections.emptyList();
 
       public boolean isEnabled() {
         return this.enabled;
@@ -662,6 +746,14 @@ public final class SonarConfiguration {
 
       public List<String> getAllowed() {
         return this.allowed;
+      }
+
+      public boolean isHideServerList() {
+        return this.hideServerList;
+      }
+
+      public List<String> getHoneypot() {
+        return this.honeypot;
       }
     }
 
@@ -714,13 +806,16 @@ public final class SonarConfiguration {
       }
     }
 
-    public static final class Datacenter {
-      private Timing timing;
+    /**
+     * List of networks that is loaded from files and URLs (see the datacenter and the country check)
+     */
+    public static class SubnetList {
+      Timing timing;
       // Files inside the plugin folder and URLs; one IP address or CIDR range per line
-      private List<String> files = Collections.emptyList();
-      private List<String> urls = Collections.emptyList();
+      List<String> files = Collections.emptyList();
+      List<String> urls = Collections.emptyList();
       // Hours between two downloads of the URLs
-      private int refreshInterval;
+      int refreshInterval;
 
       public Timing getTiming() {
         return this.timing;
@@ -736,6 +831,51 @@ public final class SonarConfiguration {
 
       public int getRefreshInterval() {
         return this.refreshInterval;
+      }
+
+      private SubnetList() {
+      }
+    }
+
+    public static final class Datacenter extends SubnetList {
+    }
+
+    public static final class Country extends SubnetList {
+      // true: only the listed networks can join; false: the listed networks cannot join
+      private boolean allowlistMode;
+
+      public boolean isAllowlistMode() {
+        return this.allowlistMode;
+      }
+    }
+
+    public static final class NameLimit {
+      // Maximum number of different verified usernames per IP address (0 = disabled)
+      private int maxNames;
+      // Minutes the usernames of an IP address are remembered
+      private int window;
+
+      public int getMaxNames() {
+        return this.maxNames;
+      }
+
+      public int getWindow() {
+        return this.window;
+      }
+    }
+
+    public static final class Reputation {
+      // Failed verifications from which a subnet has a bad reputation (0 = disabled)
+      private int failedThreshold;
+      // Minutes the failed verifications of a subnet are remembered
+      private int window;
+
+      public int getFailedThreshold() {
+        return this.failedThreshold;
+      }
+
+      public int getWindow() {
+        return this.window;
       }
     }
 
@@ -852,6 +992,8 @@ public final class SonarConfiguration {
     private Component lockdown;
     private Component datacenterBlocked;
     private Component subnetLimitReached;
+    private Component countryBlocked;
+    private Component nameLimitReached;
 
     public Timing getTiming() {
       return this.timing;
@@ -891,6 +1033,18 @@ public final class SonarConfiguration {
 
     public Datacenter getDatacenter() {
       return this.datacenter;
+    }
+
+    public Country getCountry() {
+      return this.country;
+    }
+
+    public NameLimit getNameLimit() {
+      return this.nameLimit;
+    }
+
+    public Reputation getReputation() {
+      return this.reputation;
     }
 
     public SubnetLimit getSubnetLimit() {
@@ -1041,6 +1195,14 @@ public final class SonarConfiguration {
       return this.subnetLimitReached;
     }
 
+    public Component getCountryBlocked() {
+      return this.countryBlocked;
+    }
+
+    public Component getNameLimitReached() {
+      return this.nameLimitReached;
+    }
+
     private Verification() {
     }
   }
@@ -1169,6 +1331,9 @@ public final class SonarConfiguration {
     private final Embed embed = new Embed();
     private final Embed startEmbed = new Embed();
     private boolean startEmbedEnabled;
+    // Sent when someone changes the protection (lockdown, allowlist, clearing the blacklist, ...)
+    private final Embed securityEmbed = new Embed();
+    private boolean securityEmbedEnabled;
 
     public static final class Embed {
       private String title;
@@ -1252,6 +1417,14 @@ public final class SonarConfiguration {
 
     public boolean isStartEmbedEnabled() {
       return this.startEmbedEnabled;
+    }
+
+    public Embed getSecurityEmbed() {
+      return this.securityEmbed;
+    }
+
+    public boolean isSecurityEmbedEnabled() {
+      return this.securityEmbedEnabled;
     }
 
     private Webhook() {
@@ -1346,6 +1519,30 @@ public final class SonarConfiguration {
 
   public int getAttackHistoryMaxEntries() {
     return this.attackHistoryMaxEntries;
+  }
+
+  public SubnetRangeSet getAllowlistSet() {
+    return this.allowlistSet;
+  }
+
+  public int getConnectionLimitMaxConnections() {
+    return this.connectionLimitMaxConnections;
+  }
+
+  public int getConnectionLimitWindow() {
+    return this.connectionLimitWindow;
+  }
+
+  public int getAutoLockdownJoinsPerSecond() {
+    return this.autoLockdownJoinsPerSecond;
+  }
+
+  public int getAutoLockdownDuration() {
+    return this.autoLockdownDuration;
+  }
+
+  public boolean isAuditLogEnabled() {
+    return this.auditLogEnabled;
   }
 
   public Metrics getMetrics() {

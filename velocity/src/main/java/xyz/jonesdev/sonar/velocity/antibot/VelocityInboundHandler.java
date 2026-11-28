@@ -38,7 +38,7 @@ final class VelocityInboundHandler extends InboundHandlerAdapter {
       if (handshake.getNextStatus() == STATUS) {
         final MinecraftConnection minecraftConnection = ctx.pipeline().get(MinecraftConnection.class);
         if (!handleStatusHandshake(minecraftConnection != null
-          ? minecraftConnection.getRemoteAddress() : ctx.channel().remoteAddress())) {
+          ? minecraftConnection.getRemoteAddress() : ctx.channel().remoteAddress(), handshake.getServerAddress())) {
           ReferenceCountUtil.release(msg);
           ctx.close();
           return;

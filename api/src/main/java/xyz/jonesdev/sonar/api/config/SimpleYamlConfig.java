@@ -66,16 +66,16 @@ public final class SimpleYamlConfig {
       // Re-load the configuration
       yaml.loadWithComments();
       // Loop through the new values from the new configuration
-      yaml.getValues(true).forEach((path, v) -> {
-        final Object value = values.get(path);
+      for (final Map.Entry<String, Object> entry : yaml.getValues(true).entrySet()) {
+        final Object value = values.get(entry.getKey());
         // Make sure we actually need to update the value
-        if (value != null && !value.equals(v)
-          && !(v instanceof MemorySection)
+        if (value != null && !value.equals(entry.getValue())
+          && !(entry.getValue() instanceof MemorySection)
           && !(value instanceof MemorySection)) {
           // Set the old values to the new values
-          yaml.set(path, value);
+          yaml.set(entry.getKey(), value);
         }
-      });
+      }
       // Save the yaml file to ensure we keep the original values
       yaml.save();
     }

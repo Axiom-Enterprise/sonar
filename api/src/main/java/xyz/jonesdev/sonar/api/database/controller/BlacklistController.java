@@ -28,6 +28,7 @@ import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
 import xyz.jonesdev.sonar.api.config.SonarConfiguration;
 import xyz.jonesdev.sonar.api.database.model.BlacklistedAddress;
+import xyz.jonesdev.sonar.api.database.model.Removal;
 
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -47,6 +48,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class BlacklistController {
   private final @Nullable Dao<BlacklistedAddress, String> dao;
+  private final RemovalLog removals;
   private final ScheduledExecutorService updateService = Executors.newSingleThreadScheduledExecutor();
   private long lastSync;
 
@@ -64,6 +66,7 @@ public final class BlacklistController {
       }
     }
     this.dao = createdDao;
+    this.removals = new RemovalLog(createdDao == null ? null : connectionSource, RemovalLog.BLACKLIST);
   }
 
   /**
@@ -109,12 +112,20 @@ public final class BlacklistController {
   }
 
   /**
-   * Adds all entries that have been blacklisted since the last synchronization to the cache.
-   * Entries removed by other proxies stay in the cache until they expire.
+   * Adds all entries that have been blacklisted since the last synchronization to the cache
+   * and removes the entries that have been removed by other proxies.
    */
   private void sync(final @NotNull Dao<BlacklistedAddress, String> dao,
                     final @NotNull Cache<String, Integer> blacklist) throws SQLException {
     final long now = System.currentTimeMillis();
+    // Removals are applied first, so entries that were blacklisted again afterwards are added back below
+    for (final String address : removals.poll()) {
+      if (Removal.ALL.equals(address)) {
+        blacklist.invalidateAll();
+      } else {
+        blacklist.invalidate(address);
+      }
+    }
     // Re-read a short time before the last synchronization, so slow writes of other proxies are not missed
     final Timestamp since = new Timestamp(lastSync - TimeUnit.MINUTES.toMillis(1L));
     for (final BlacklistedAddress entry : dao.queryBuilder().where().ge(BlacklistedAddress.TIMESTAMP_COLUMN, since).query()) {
@@ -139,14 +150,20 @@ public final class BlacklistController {
    * @param address The blacklist key
    */
   public void remove(final @NotNull String address) {
-    execute(dao -> dao.deleteById(address));
+    execute(dao -> {
+      dao.deleteById(address);
+      removals.record(address);
+    });
   }
 
   /**
    * Asynchronously removes all blacklist entries
    */
   public void clear() {
-    execute(dao -> dao.deleteBuilder().delete());
+    execute(dao -> {
+      dao.deleteBuilder().delete();
+      removals.record(Removal.ALL);
+    });
   }
 
   /**

@@ -39,7 +39,8 @@ public final class BungeeSonarCommand extends Command implements TabExecutor, So
     final InvocationSource invocationSource = new InvocationSource(
       sender instanceof ProxiedPlayer ? ((ProxiedPlayer) sender).getUniqueId() : null,
       Sonar.get0().sender(sender),
-      sender::hasPermission);
+      sender::hasPermission,
+      sender.getName());
     // Pass the invocation source and command arguments to our command handler
     handle(invocationSource, args);
   }

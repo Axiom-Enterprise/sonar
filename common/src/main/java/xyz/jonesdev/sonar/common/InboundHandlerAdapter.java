@@ -21,8 +21,10 @@ import io.netty.channel.*;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import xyz.jonesdev.sonar.api.Sonar;
+import xyz.jonesdev.sonar.api.antibot.AntiBot;
 import xyz.jonesdev.sonar.api.antibot.RiskSignal;
 import xyz.jonesdev.sonar.api.antibot.protocol.ProtocolVersion;
+import xyz.jonesdev.sonar.api.config.SonarConfiguration;
 import xyz.jonesdev.sonar.api.fingerprint.FingerprintingUtil;
 import xyz.jonesdev.sonar.common.netty.SonarTimeoutHandler;
 import xyz.jonesdev.sonar.common.protocol.SonarPacket;
@@ -71,20 +73,36 @@ public abstract class InboundHandlerAdapter extends ChannelInboundHandlerAdapter
   }
 
   /**
-   * Applies the server list rate limit and remembers that the address requested the server list
-   * (status handshake), which is used by the server list ping check before letting new players join
+   * Applies the honeypot hostnames, the hidden server list and the server list rate limit
+   * and remembers that the address requested the server list (status handshake),
+   * which is used by the server list ping check before letting new players join
    *
    * @param socketAddress The (potentially proxied) real address of the client
-   * @return {@code false} if the address requests the server list too often and the connection has to be closed
+   * @param hostname      The hostname (server address) from the handshake packet
+   * @return {@code false} if the connection has to be closed without answering
    */
-  protected static boolean handleStatusHandshake(final @Nullable SocketAddress socketAddress) {
+  protected static boolean handleStatusHandshake(final @Nullable SocketAddress socketAddress,
+                                                 final @Nullable String hostname) {
     if (socketAddress instanceof InetSocketAddress) {
       final InetAddress inetAddress = ((InetSocketAddress) socketAddress).getAddress();
       if (inetAddress != null) {
-        if (!Sonar.get0().getAntiBot().attemptServerListRequest(inetAddress)) {
+        final AntiBot antiBot = Sonar.get0().getAntiBot();
+        if (!antiBot.isAllowlisted(inetAddress)) {
+          // Real players never use the decoy hostnames, so this can only be a scanner or a bot
+          if (antiBot.isHoneypotHostname(hostname)) {
+            antiBot.blacklist(inetAddress);
+            return false;
+          }
+          // Scanners usually ping raw IP addresses; not answering them hides the server
+          if (Sonar.get0().getConfig().getVerification().getHostname().isHideServerList()
+            && !antiBot.isHostnameAllowed(hostname)) {
+            return false;
+          }
+        }
+        if (!antiBot.attemptServerListRequest(inetAddress)) {
           return false;
         }
-        Sonar.get0().getAntiBot().markServerListPing(inetAddress);
+        antiBot.markServerListPing(inetAddress);
       }
     }
     return true;
@@ -118,68 +136,74 @@ public abstract class InboundHandlerAdapter extends ChannelInboundHandlerAdapter
 
     final InetAddress inetAddress = socketAddress.getAddress();
     ctx.pipeline().get(InboundHandler.class).setInetAddress(inetAddress);
+    final AntiBot antiBot = Sonar.get0().getAntiBot();
+    final SonarConfiguration.Verification verification = Sonar.get0().getConfig().getVerification();
 
     // Trusted addresses (staff, monitoring, backend servers) skip the blacklist, rate limit and verification
-    if (Sonar.get0().getAntiBot().isAllowlisted(inetAddress)) {
+    if (antiBot.isAllowlisted(inetAddress)) {
       initialLogin(ctx.channel(), inetAddress, initialLoginAction);
       return;
     }
 
     // Check if Sonar is already verifying a player with the same IP address
-    if (Sonar.get0().getAntiBot().getConnected().containsKey(inetAddress)) {
+    if (antiBot.getConnected().containsKey(inetAddress)) {
       customDisconnect(ctx.channel(), alreadyVerifying, protocolVersion);
       return;
     }
 
     // Check if the protocol ID of the player is not allowed to enter the server
-    if (Sonar.get0().getConfig().getVerification().getBlacklistedProtocols().contains(protocolVersion.getProtocol())) {
+    if (verification.getBlacklistedProtocols().contains(protocolVersion.getProtocol())) {
       customDisconnect(ctx.channel(), protocolBlacklisted, protocolVersion);
       return;
     }
 
+    // Real players never use the decoy hostnames, so this can only be a scanner or a bot
+    if (antiBot.isHoneypotHostname(handshakeHostname)) {
+      antiBot.blacklist(inetAddress);
+      customDisconnect(ctx.channel(), blacklisted, protocolVersion);
+      return;
+    }
+
     // Check if the player connected using one of the allowed hostnames (server addresses)
-    if (!Sonar.get0().getAntiBot().isHostnameAllowed(handshakeHostname)) {
+    if (!antiBot.isHostnameAllowed(handshakeHostname)) {
       customDisconnect(ctx.channel(), invalidHostname, protocolVersion);
       return;
     }
 
-    final String hostAddress = inetAddress.getHostAddress();
     // Check if the player (or their subnet) failed the verification too many times
-    final int limit = Sonar.get0().getConfig().getVerification().getBlacklistThreshold();
+    final int limit = verification.getBlacklistThreshold();
     if (limit > 0) {
-      final String blacklistKey = Sonar.get0().getAntiBot().getBlacklistKey(inetAddress);
-      final int score = Sonar.get0().getAntiBot().getBlacklist().asMap().getOrDefault(blacklistKey, 0);
-      if (score >= limit) {
+      final Integer score = antiBot.getBlacklist().getIfPresent(antiBot.getBlacklistKey(inetAddress));
+      if (score != null && score >= limit) {
         customDisconnect(ctx.channel(), blacklisted, protocolVersion);
         return;
       }
     }
 
-    final String fingerprint = FingerprintingUtil.getFingerprint(username, hostAddress);
+    final String fingerprint = FingerprintingUtil.getFingerprint(username, inetAddress.getHostAddress());
     final boolean alreadyVerified = Sonar.get0().getVerifiedPlayerController().getCache().contains(fingerprint);
 
     // During a lockdown, only players that have been verified before are allowed to join
-    if (!alreadyVerified && Sonar.get0().getAntiBot().isLockdownActive()) {
+    if (!alreadyVerified && antiBot.isLockdownActive()) {
       customDisconnect(ctx.channel(), lockdown, protocolVersion);
       return;
     }
 
     // Don't continue the verification process if the verification is disabled
-    if (!Sonar.get0().getAntiBot().shouldVerifyNewPlayers()) {
+    if (!antiBot.shouldVerifyNewPlayers()) {
       initialLogin(ctx.channel(), inetAddress, initialLoginAction);
       return;
     }
 
     // Completely skip Geyser connections if configured
     final boolean geyser = GeyserUtil.isGeyserConnection(ctx.channel(), socketAddress);
-    if (geyser && !Sonar.get0().getConfig().getVerification().isCheckGeyser()) {
+    if (geyser && !verification.isCheckGeyser()) {
       initialLogin(ctx.channel(), inetAddress, initialLoginAction);
       return;
     }
 
     // Completely skip EaglercraftX connections if configured
-    if (EaglerUtil.isEaglerConnection(ctx.channel())
-      && !Sonar.get0().getConfig().getVerification().isCheckEagler()) {
+    if (EaglerUtil.isEaglerConnection(ctx.channel()) && !verification.isCheckEagler()) {
       initialLogin(ctx.channel(), inetAddress, initialLoginAction);
       return;
     }
@@ -191,44 +215,63 @@ public abstract class InboundHandlerAdapter extends ChannelInboundHandlerAdapter
     }
 
     // During an attack, bots often use the same name with different numbers (e.g. Bot_123, Bot_456)
-    if (Sonar.get0().getAntiBot().isNamePatternBlocked(username)) {
+    if (antiBot.isNamePatternBlocked(username)) {
       customDisconnect(ctx.channel(), namePatternBlocked, protocolVersion);
       return;
     }
 
+    // A single address that keeps verifying new usernames is most likely creating bot accounts
+    if (antiBot.isNameLimitReached(inetAddress, username)) {
+      customDisconnect(ctx.channel(), nameLimitReached, protocolVersion);
+      return;
+    }
+
     // Many bots join directly without ever requesting the server list like a real client would
-    if (Sonar.get0().getAntiBot().isMissingServerListPing(inetAddress)) {
+    if (antiBot.isMissingServerListPing(inetAddress)) {
       customDisconnect(ctx.channel(), serverListPingRequired, protocolVersion);
       return;
     }
 
+    // Players from blocked countries (or outside the allowed countries) cannot join
+    if (antiBot.isCountryBlocked(inetAddress)) {
+      customDisconnect(ctx.channel(), countryBlocked, protocolVersion);
+      return;
+    }
+
     // Most bots run on rented servers, so datacenter and VPN networks can be blocked during attacks
-    if (Sonar.get0().getAntiBot().isDatacenterBlocked(inetAddress)) {
+    final boolean datacenter = antiBot.isDatacenter(inetAddress);
+    if (datacenter && AntiBot.shouldPerform(verification.getDatacenter().getTiming())) {
       customDisconnect(ctx.channel(), datacenterBlocked, protocolVersion);
       return;
     }
 
     // Proxy pools often contain many addresses of the same subnet that join at the same time
-    final String subnetKey = Sonar.get0().getAntiBot().getSubnetKey(inetAddress);
-    if (Sonar.get0().getAntiBot().isSubnetLimitReached(subnetKey)) {
+    final String subnetKey = antiBot.getSubnetKey(inetAddress);
+    final int verifyingInSubnet = antiBot.getVerifyingInSubnet(subnetKey);
+    final SonarConfiguration.Verification.SubnetLimit subnetLimit = verification.getSubnetLimit();
+    if (subnetLimit.getMaxVerifying() > 0 && verifyingInSubnet >= subnetLimit.getMaxVerifying()
+      && AntiBot.shouldPerform(subnetLimit.getTiming())) {
       customDisconnect(ctx.channel(), subnetLimitReached, protocolVersion);
       return;
     }
 
     // Collect suspicious behavior that is not enough to disconnect the player on its own
     final Set<RiskSignal> riskSignals = EnumSet.noneOf(RiskSignal.class);
-    if (!Sonar.get0().getAntiBot().hasRequestedServerList(inetAddress)) {
+    if (!antiBot.hasRequestedServerList(inetAddress)) {
       riskSignals.add(RiskSignal.NO_SERVER_LIST_PING);
     }
-    if (Sonar.get0().getAntiBot().isDatacenter(inetAddress)) {
+    if (datacenter) {
       riskSignals.add(RiskSignal.DATACENTER);
     }
-    if (Sonar.get0().getAntiBot().getVerifyingInSubnet(subnetKey) > 0) {
+    if (verifyingInSubnet > 0) {
       riskSignals.add(RiskSignal.SUBNET_ACTIVITY);
+    }
+    if (antiBot.hasBadReputation(subnetKey)) {
+      riskSignals.add(RiskSignal.BAD_REPUTATION);
     }
 
     // Check if the IP address is currently being rate-limited
-    if (!Sonar.get0().getAntiBot().getRatelimiter().attempt(inetAddress)) {
+    if (!antiBot.getRatelimiter().attempt(inetAddress)) {
       customDisconnect(ctx.channel(), reconnectedTooFast, protocolVersion);
       return;
     }
@@ -237,7 +280,7 @@ public abstract class InboundHandlerAdapter extends ChannelInboundHandlerAdapter
     rewriteProtocol(ctx, channelRemovalListener);
 
     // Queue the connection for further processing
-    Sonar.get0().getAntiBot().getQueue().getPlayers().compute(inetAddress, (__, runnable) -> {
+    antiBot.getQueue().getPlayers().compute(inetAddress, (__, runnable) -> {
       // Check if the player is already queued since we don't want bots to flood the queue
       if (runnable != null) {
         customDisconnect(ctx.channel(), alreadyQueued, protocolVersion);
