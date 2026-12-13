@@ -256,7 +256,7 @@ verification:
       # Regex voor het valideren van Minecraft-klantmerken tijdens verificatie
       valid-regex: ^[!-~ §]+$
       # Maximale lengte van het Minecraft-klantmerk tijdens verificatie
-      max-length: 64
+      max-length: 128
 
     # Checks the client settings for values that the vanilla client can never send
     # (invalid language, chat visibility, main hand or particle settings)

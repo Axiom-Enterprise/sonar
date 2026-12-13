@@ -255,7 +255,7 @@ verification:
       # Regex для проверки брендов клиентов во время верификации
       valid-regex: ^[!-~ §]+$
       # Максимальная длина бренда клиента при проверке
-      max-length: 64
+      max-length: 128
 
     # Checks the client settings for values that the vanilla client can never send
     # (invalid language, chat visibility, main hand or particle settings)

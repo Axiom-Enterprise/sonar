@@ -141,7 +141,9 @@ public final class JoinGamePacket implements SonarPacket {
       }
 
       ProtocolUtil.writeString(byteBuf, levelName);
-      byteBuf.writeLong(partialHashedSeed);
+      if (protocolVersion.lessThan(ProtocolVersion.MINECRAFT_26_4)) {
+        byteBuf.writeLong(partialHashedSeed);
+      }
       if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_3)) {
         ProtocolUtil.writeVarInt(byteBuf, gamemode);
         // ByteBufCodecs#OPTIONAL_VAR_INT: 0 for empty, (value + 1) if present
@@ -153,7 +155,9 @@ public final class JoinGamePacket implements SonarPacket {
     }
 
     if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_1_16)) {
-      byteBuf.writeBoolean(debug);
+      if (protocolVersion.lessThan(ProtocolVersion.MINECRAFT_26_4)) {
+        byteBuf.writeBoolean(debug);
+      }
       byteBuf.writeBoolean(flat);
     }
 

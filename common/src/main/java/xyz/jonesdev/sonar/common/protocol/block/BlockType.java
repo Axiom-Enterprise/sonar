@@ -79,7 +79,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 9451;
     }
-    return 11185;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 11185;
+    }
+    return 11598;
   }, protocolVersion -> (double) 0.75f),
   TRAPDOOR(protocolVersion -> {
     // We have to use wooden trapdoors for 1.7 since 1.7 doesn't have iron trapdoors
@@ -137,7 +140,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 12582;
     }
-    return 14429;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 14429;
+    }
+    return 14842;
   }, protocolVersion -> 0.1875),
   END_PORTAL_FRAME(protocolVersion -> {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_1_12_2)) {
@@ -188,7 +194,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 9473;
     }
-    return 11207;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 11207;
+    }
+    return 11620;
   }, protocolVersion -> 0.8125),
   DAYLIGHT_SENSOR(protocolVersion -> {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_1_12_2)) {
@@ -242,7 +251,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 11295;
     }
-    return 13062;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 13062;
+    }
+    return 13475;
   }, protocolVersion -> 0.375),
   COBBLESTONE_WALL(protocolVersion -> {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_1_12_2)) {
@@ -293,7 +305,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 9984;
     }
-    return 11726;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 11726;
+    }
+    return 12139;
   }, protocolVersion -> 1.5),
   STONE_SLABS(protocolVersion -> {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_1_12_2)) {
@@ -347,7 +362,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 13399;
     }
-    return 15252;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 15252;
+    }
+    return 16077;
   }, protocolVersion -> 0.5),
   WHITE_CARPET(protocolVersion -> {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_1_12_2)) {
@@ -401,7 +419,10 @@ public enum BlockType {
     if (protocolVersion.lessThanOrEquals(MINECRAFT_26_2)) {
       return 12896;
     }
-    return 14743;
+    if (protocolVersion.lessThanOrEquals(MINECRAFT_26_3)) {
+      return 14743;
+    }
+    return 15156;
   }, protocolVersion -> protocolVersion.compareTo(MINECRAFT_1_8) < 0 ? 0 : 0.0625);
 
   private final Function<ProtocolVersion, Integer> id;

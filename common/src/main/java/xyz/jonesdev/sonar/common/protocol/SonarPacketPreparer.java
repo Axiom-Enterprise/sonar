@@ -105,9 +105,11 @@ public final class SonarPacketPreparer {
   public static final SonarPacket[] REGISTRY_SYNC_26_1 = RegistryDataPacket.of(DimensionRegistry.CODEC_26_1);
   public static final SonarPacket[] REGISTRY_SYNC_26_2 = RegistryDataPacket.of(DimensionRegistry.CODEC_26_2);
   public static final SonarPacket[] REGISTRY_SYNC_26_3 = RegistryDataPacket.of(DimensionRegistry.CODEC_26_3);
+  public static final SonarPacket[] REGISTRY_SYNC_26_4 = RegistryDataPacket.of(DimensionRegistry.CODEC_26_4);
   public static final SonarPacket TAGS_UPDATE_26_1 = UpdateTagsPacket.of(DimensionRegistry.TAGS_26_1);
   public static final SonarPacket TAGS_UPDATE_26_2 = UpdateTagsPacket.of(DimensionRegistry.TAGS_26_2);
   public static final SonarPacket TAGS_UPDATE_26_3 = UpdateTagsPacket.of(DimensionRegistry.TAGS_26_3);
+  public static final SonarPacket TAGS_UPDATE_26_4 = UpdateTagsPacket.of(DimensionRegistry.TAGS_26_4);
   public static final SonarPacket START_WRITING_CHUNKS = new GameEventPacket(13, 0);
   public static final SonarPacket INVALID_HELD_ITEM_SLOT = new SetHeldItemPacket(-1);
   public static final SonarPacket RANDOM_KEEP_ALIVE = new SonarPacketSnapshot(new KeepAlivePacket(RANDOM.nextInt()));
@@ -317,7 +319,9 @@ public final class SonarPacketPreparer {
   }
 
   public static @Nullable SonarPacket getTagsPacket(final @NotNull ProtocolVersion protocolVersion) {
-    if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_3)) {
+    if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_4)) {
+      return TAGS_UPDATE_26_4;
+    } else if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_3)) {
       return TAGS_UPDATE_26_3;
     } else if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_2)) {
       return TAGS_UPDATE_26_2;
@@ -328,7 +332,9 @@ public final class SonarPacketPreparer {
   }
 
   public static SonarPacket[] getRegistryPackets(final @NotNull ProtocolVersion protocolVersion) {
-    if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_3)) {
+    if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_4)) {
+      return REGISTRY_SYNC_26_4;
+    } else if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_3)) {
       return REGISTRY_SYNC_26_3;
     } else if (protocolVersion.greaterThanOrEquals(ProtocolVersion.MINECRAFT_26_2)) {
       return REGISTRY_SYNC_26_2;
