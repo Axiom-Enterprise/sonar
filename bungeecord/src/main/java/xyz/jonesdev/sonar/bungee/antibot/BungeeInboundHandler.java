@@ -60,13 +60,11 @@ final class BungeeInboundHandler extends InboundHandlerAdapter {
 
   @Override
   public void channelRead(final @NotNull ChannelHandlerContext ctx, final Object msg) throws Exception {
-    if (msg instanceof PacketWrapper) {
-      final PacketWrapper packetWrapper = (PacketWrapper) msg;
+    if (msg instanceof PacketWrapper packetWrapper) {
       final DefinedPacket wrappedPacket = packetWrapper.packet;
       // Skip any unknown or invalid packets
       if (wrappedPacket != null) {
-        if (wrappedPacket instanceof Handshake) {
-          final Handshake handshake = (Handshake) wrappedPacket;
+        if (wrappedPacket instanceof Handshake handshake) {
           // Apply the server list rate limit and remember the server ping, then remove the handler
           if (handshake.getRequestedProtocol() == STATUS) {
             final HandlerBoss handlerBoss = ctx.pipeline().get(HandlerBoss.class);
@@ -81,9 +79,8 @@ final class BungeeInboundHandler extends InboundHandlerAdapter {
           } else {
             handleHandshake(ctx, handshake.getHost(), handshake.getProtocolVersion());
           }
-        } else if (wrappedPacket instanceof LoginRequest) {
+        } else if (wrappedPacket instanceof LoginRequest loginRequest) {
           // Make sure to use the potentially modified, real IP
-          final LoginRequest loginRequest = (LoginRequest) wrappedPacket;
           final HandlerBoss handlerBoss = ctx.pipeline().get(HandlerBoss.class);
           // This might sometimes happen if the client unexpectedly disconnects
           if (handlerBoss != null) {
